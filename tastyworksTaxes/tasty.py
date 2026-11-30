@@ -139,6 +139,10 @@ class Tasty:
             case "Deposit":
                 if desc == "INTEREST ON CREDIT BALANCE":
                     year_values.creditInterest += m
+                elif str(t.loc["Symbol"]) not in {"", "nan"}:
+                    # TastyTrade books some fund distributions as a Deposit
+                    # carrying the fund symbol; they are income, not deposits.
+                    self._record_cash_dividend(t, m, year_values)
                 else:
                     year_values.deposit += m
             case "Credit Interest":

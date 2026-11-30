@@ -312,3 +312,11 @@ class TestTasty:
         assert t._asset_classification_checks == {("seed",)}
         for name, value in original_state_objects.items():
             assert getattr(t, name) is value
+
+
+def test_fund_distribution_booked_as_deposit_is_fund_income():
+    t = Tasty()
+    row = Transaction.fromString("2025-04-07T20:00:00+0000,Money Movement,Deposit,,PULS,Equity,PGIM ETF TRUST,3.25,0,,0,0.00,,PULS,PULS,,,,123456,USD")
+    t.moneyMovement(row)
+    assert t.year(2025).deposit.usd == 0
+    assert t.year(2025).fundDistributions.usd == pytest.approx(3.59)
