@@ -48,7 +48,7 @@ class History(pd.DataFrame):
         super().__init__(*args, **kwargs)
 
     @classmethod
-    def fromFile(cls, path, *, duplicates='fail'):
+    def fromFile(cls, path, *, duplicates='keep'):
         if duplicates not in ('fail', 'keep'):
             raise ValueError(
                 "duplicates must be 'fail' or 'keep', got " f"{duplicates!r}"
@@ -77,7 +77,8 @@ class History(pd.DataFrame):
         if identical_rows.any():
             if duplicates == 'keep':
                 logger.warning(
-                    'Loaded %d byte-identical row(s) as separate fills',
+                    'Loaded %d byte-identical row(s) as separate partial fills; '
+                    'if this file merges overlapping exports, rerun with --duplicates fail',
                     int(identical_rows.sum()),
                 )
             else:

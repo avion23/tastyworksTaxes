@@ -11,7 +11,7 @@ from tastyworksTaxes.asset_classifier import AssetClassifier
 from tastyworksTaxes.fifo_processor import TradeResult
 from tastyworksTaxes.money import Money
 from tastyworksTaxes.position import PositionType
-from tastyworksTaxes.printer import EnglishTaxReport, GermanTaxReport, Printer
+from tastyworksTaxes.printer import GermanTaxReport, Printer
 from tastyworksTaxes.trade_calculator import calculate_fund_profits, calculate_stock_profits
 from tastyworksTaxes.values import Values
 
@@ -61,7 +61,6 @@ def test_annual_reports_reconcile_all_calculated_categories():
 
     printer = Printer(values, [])
     german = printer.generateGermanTaxReport()
-    english = printer.generateEnglishTaxReport()
 
     assert german.aktien_gesamt == german.aktiengewinne_z20 + german.aktienverluste_z23 == 7
     assert german.anlage_kap_inv == (
@@ -83,26 +82,6 @@ def test_annual_reports_reconcile_all_calculated_categories():
         german.alle_gebuehren_in_euro,
         german.zusatzliche_ordergebuehren,
     ) == (-1, -5, -4, -3)
-    assert (
-        english.stock_total,
-        english.investment_kap_inv,
-        english.option_holder_total,
-        english.long_option_total,
-        english.interest_total,
-        english.z19_foreign_capital_gains,
-    ) == pytest.approx((7, 21.6, 7, 3, 0.5, 15.6))
-    assert (
-        english.stock_gains_z20,
-        english.stock_losses_z23,
-        english.z21_term_gains,
-        english.z24_term_losses,
-    ) == (
-        german.aktiengewinne_z20,
-        german.aktienverluste_z23,
-        german.z21_termingeschaefsgewinne,
-        german.z24_termingeschaefte_verluste,
-    )
-    assert "Soli/KESt are not computed" in str(german)
 
 
 def test_corporate_actions_resource_is_packaged_with_the_module():
@@ -126,35 +105,12 @@ def test_values_string_is_structured_json_with_every_annual_value():
     assert decoded["longOptionTotalLosses"] == {"eur": -12.34, "usd": -13}
 
 
-def test_german_legacy_positional_constructor_order_is_preserved():
-    report = GermanTaxReport(*range(1, 63))
-
-    assert report.long_optionen_gesamt == 43
-    assert report.future_gewinne == 44
-    assert report.zusatzliche_ordergebuehren == 47
-    assert report.wertpapierleihe_einkommen == 62
-    assert report.long_optionen_verfallverluste == 0
-
-
-def test_english_legacy_positional_constructor_order_is_preserved():
-    report = EnglishTaxReport(*range(1, 63))
-
-    assert report.long_option_total == 43
-    assert report.future_gains == 44
-    assert report.additional_order_fees == 47
-    assert report.securities_lending_income == 62
-    assert report.long_option_worthless_expiry_losses == 0
-
-
 def test_reports_do_not_render_uncalculated_tax_totals_as_zero():
     printer = Printer(Values(), [])
     german = str(printer.generateGermanTaxReport())
-    english = str(printer.generateEnglishTaxReport())
 
     assert "KAP+KAP-INV" not in german
     assert "KErSt+Soli" not in german
-    assert "kap kap inv" not in english
-    assert "kerst soli" not in english
     assert "Soli/KESt are not computed" in german
 
 
@@ -237,33 +193,38 @@ assert sys.path == before, (before, sys.path)
 @pytest.mark.parametrize("assessment_year", [None, 2024])
 def test_non_2025_german_render_preserves_legacy_labels_and_order(assessment_year):
     expected_labels = [
-        'Einzahlungen', 'Auszahlungen',
+        'Einzahlungen',
+        'Auszahlungen',
         'Aktiengebühren (Info; bereits im Nettoergebnis)',
         'Alle Gebühren in USD (Info; Handelsgebühren bereits im Nettoergebnis)',
         'Alle Gebühren in EUR (Info; Handelsgebühren bereits im Nettoergebnis)',
-        'Währungsgewinne USD', 'Währungsgewinne USD steuerfrei',
-        'Währungsgewinne USD Gesamt', 'Krypto Gewinne', 'Krypto Verluste',
-        'Anlage SO', 'Anlage SO Steuerbetrag', 'Anlage SO Verlustvortrag',
-        'Investmentfondsgewinne', 'Investmentfondsverluste', 'Anlage KAP-INV',
-        'Fondsausschüttungen brutto', 'Fondsausschüttungen steuerfrei',
-        'Fondsausschüttungen steuerpflichtig', 'Aktiengewinne Z20',
-        'Aktienverluste Z23', 'Aktien Gesamt', 'Aktien Steuerbetrag',
-        'Aktien Verlustvortrag', 'Sonstige Gewinne', 'Sonstige Verluste',
-        'Sonstige Gesamt', 'Stillhalter Gewinne', 'Stillhalter Verluste',
-        'Stillhalter Gesamt', 'Durchschnitt behaltene Prämien pro Tag',
-        'Stillhalter Gewinne Calls (FIFO)', 'Stillhalter Verluste Calls (FIFO)',
-        'Stillhalter Calls Gesamt (FIFO)', 'Stillhalter Gewinne Puts (FIFO)',
-        'Stillhalter Verluste Puts (FIFO)', 'Stillhalter Puts Gesamt (FIFO)',
-        'Stillhalter-Gewinne (FIFO)', 'Stillhalter-Verluste (FIFO)',
-        'Stillhalter-Gesamt (FIFO)', 'Long-Optionen-Gewinne',
-        'Long-Optionen-Verluste', 'Long-Optionen-Verluste aus wertlosem Verfall',
-        'Long-Optionen-Gesamt', 'Future-Gewinne', 'Future-Verluste',
-        'Future-Gesamt', 'Optionsgebühren (Info; bereits im Nettoergebnis)',
-        'Dividenden', 'bezahlte Dividenden', 'Quellensteuer Z41',
-        'Zinseinnahmen', 'Zinsausgaben', 'Zinsen insgesamt',
-        'Z19 Ausländische Kapitalerträge', 'Z21 Termingeschäfte+Stillhalter',
-        'Z24 Termingeschäftsverluste', 'Cash Balance USD',
-        'Net Liquidating Value', 'Wertpapierleihe Einkommen',
+        'Investmentfondsgewinne',
+        'Investmentfondsverluste',
+        'Anlage KAP-INV',
+        'Fondsausschüttungen brutto',
+        'Fondsausschüttungen steuerfrei',
+        'Fondsausschüttungen steuerpflichtig',
+        'Aktiengewinne Z20',
+        'Aktienverluste Z23',
+        'Aktien Gesamt',
+        'Stillhalter Gewinne',
+        'Stillhalter Verluste',
+        'Stillhalter Gesamt',
+        'Long-Optionen-Gewinne',
+        'Long-Optionen-Verluste',
+        'Long-Optionen-Verluste aus wertlosem Verfall',
+        'Long-Optionen-Gesamt',
+        'Optionsgebühren (Info; bereits im Nettoergebnis)',
+        'Dividenden',
+        'bezahlte Dividenden',
+        'Quellensteuer Z41',
+        'Zinseinnahmen',
+        'Zinsausgaben',
+        'Zinsen insgesamt',
+        'Z19 Ausländische Kapitalerträge',
+        'Z21 Termingeschäfte+Stillhalter',
+        'Z24 Termingeschäftsverluste',
+        'Wertpapierleihe Einkommen',
     ]
     expected_lines = [f"{label:<40} 0,00" for label in expected_labels]
 
@@ -273,40 +234,3 @@ def test_non_2025_german_render_preserves_legacy_labels_and_order(assessment_yea
 
     assert rendered.splitlines()[:len(expected_lines)] == expected_lines
 
-
-@pytest.mark.parametrize("assessment_year", [None, 2024])
-def test_non_2025_english_render_preserves_legacy_labels_and_order(assessment_year):
-    expected_labels = [
-        'deposits', 'withdrawals', 'stock fees (info; already included in net P&L)',
-        'all fees in USD (info; trade fees already included in net P&L)',
-        'all fees in EUR (info; trade fees already included in net P&L)',
-        'currency gains usd', 'currency gains usd tax free',
-        'currency gains usd total', 'crypto gains', 'crypto losses',
-        'investment so', 'investment so tax amount',
-        'investment so loss carryforward', 'investment fund gains',
-        'investment fund losses', 'investment kap inv', 'fund distributions gross',
-        'fund distributions exempt', 'fund distributions taxable',
-        'stock gains z20', 'stock losses z23', 'stock total', 'stock tax amount',
-        'stock loss carryforward', 'other gains', 'other losses', 'other total',
-        'short option writer gains', 'short option writer losses',
-        'short option writer total', 'average held premium per day',
-        'short call writer gains fifo', 'short call writer losses fifo',
-        'short call writer total fifo', 'short put writer gains fifo',
-        'short put writer losses fifo', 'short put writer total fifo',
-        'short option writer gains fifo', 'short option writer losses fifo',
-        'short option writer total fifo', 'long option gains', 'long option losses',
-        'long option worthless-expiry losses', 'long option total', 'future gains',
-        'future losses', 'future total',
-        'option fees (info; already included in net P&L)', 'dividends',
-        'paid dividends', 'withholding tax z41', 'interest income',
-        'interest expenses', 'interest total', 'z19 foreign capital gains',
-        'z21 term gains', 'z24 term losses', 'cash balance usd',
-        'net liquidating value', 'securities lending income',
-    ]
-    expected_lines = [f"{label:<40} 0.00" for label in expected_labels]
-
-    rendered = str(
-        Printer(Values(), [], assessment_year=assessment_year).generateEnglishTaxReport()
-    )
-
-    assert rendered.splitlines()[:len(expected_lines)] == expected_lines

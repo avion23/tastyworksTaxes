@@ -97,7 +97,6 @@ def test_first_empty_run_discards_preseeded_derived_state():
         Transaction(history(stock_rows()[0]).iloc[0])
     )
     tasty.unverified_asset_symbols_by_year = {2023: {"STALE"}}
-    tasty.ambiguous_withholding_years = {2023}
     tasty.history = History()
 
     assert tasty.run() == {}
@@ -105,7 +104,6 @@ def test_first_empty_run_discards_preseeded_derived_state():
     assert tasty.position_manager.closed_trades == []
     assert tasty.position_manager.get_all_open_lots() == []
     assert tasty.unverified_asset_symbols_by_year == {}
-    assert tasty.ambiguous_withholding_years == set()
 
 
 @pytest.mark.parametrize(("code", "subcode", "expected"), [
@@ -203,7 +201,6 @@ def test_late_run_failure_is_atomic_and_corrected_rerun_succeeds():
     assert tasty.unverified_asset_symbols_by_year == {}
     assert tasty.short_stock_trades_by_year == {}
     assert tasty.fund_tax_review_years == set()
-    assert tasty.ambiguous_withholding_years == set()
     assert tasty.unsupported_tax_category_symbols_by_year == {}
     assert tasty._withholding_remaining == {}
     assert tasty._asset_classification_checks == set()
@@ -221,7 +218,7 @@ def dividend(value, order):
                order=order)
 
 
-def test_withholding_ambiguity_state_and_main_warning(tmp_path, monkeypatch, capsys):
+def test_matched_withholding_is_reported_without_filing_block(tmp_path, monkeypatch, capsys):
     positive, negative = dividend("100", "1"), dividend("-15", "2")
     tasty = Tasty()
     tasty.history = history(positive, negative)
@@ -229,26 +226,23 @@ def test_withholding_ambiguity_state_and_main_warning(tmp_path, monkeypatch, cap
     assert values.dividend.usd == 100
     assert values.withholdingTax.usd == 15
     assert values.paidDividend.usd == 0
-    assert tasty.ambiguous_withholding_years == {2025}
 
     positive_only = Tasty()
     positive_only.history = history(positive)
     assert positive_only.run()[2025].dividend.usd == 100
-    assert positive_only.ambiguous_withholding_years == set()
 
     negative_only = Tasty()
     negative_only.history = history(dividend("-15", "3"))
     negative_values = negative_only.run()[2025]
     assert negative_values.withholdingTax.usd == 0
     assert negative_values.paidDividend.usd == -15
-    assert negative_only.ambiguous_withholding_years == set()
 
     csv_path = tmp_path / "dividend.csv"
     csv_path.write_text(HEADER + "\n" + positive + "\n" + negative + "\n")
     monkeypatch.setattr(sys, "argv", ["tastyworks-taxes", str(csv_path)])
     main()
     output = capsys.readouterr().out
-    assert "AMBIGUOUS DIVIDEND WITHHOLDING - NOT FILING-READY" in output
+    assert "AMBIGUOUS DIVIDEND WITHHOLDING" not in output
 
 
 def test_unsupported_category_state_generic_log_and_main_warning(

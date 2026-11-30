@@ -273,7 +273,7 @@ def test_identical_duplicate_trade_rows_with_order_identity_raise(tmp_path):
         ValueError,
         match='ambiguous identical rows.*cannot distinguish.*legitimate identical fills',
     ):
-        History.fromFile(csv_path)
+        History.fromFile(csv_path, duplicates='fail')
 
 
 def test_identical_duplicate_trade_rows_with_blank_order_identity_raise(
@@ -289,7 +289,7 @@ def test_identical_duplicate_trade_rows_with_blank_order_identity_raise(
         ValueError,
         match='ambiguous identical rows.*cannot distinguish.*legitimate identical fills',
     ):
-        History.fromFile(csv_path)
+        History.fromFile(csv_path, duplicates='fail')
 
 
 def test_duplicates_keep_loads_all_rows_and_logs_warning(tmp_path, caplog):
@@ -297,12 +297,12 @@ def test_duplicates_keep_loads_all_rows_and_logs_warning(tmp_path, caplog):
     write_broker_csv(csv_path, [stock_trade(), stock_trade()])
 
     with caplog.at_level(logging.WARNING, logger='tastyworksTaxes.history'):
-        history = History.fromFile(csv_path, duplicates='keep')
+        history = History.fromFile(csv_path)
 
     assert len(history) == 2
     assert history.loc[0, 'Order #'] == 'ORDER-1'
     assert history.loc[1, 'Order #'] == 'ORDER-1'
-    assert 'Loaded 2 byte-identical row(s) as separate fills' in caplog.text
+    assert 'Loaded 2 byte-identical row(s) as separate partial fills' in caplog.text
 
 
 def test_duplicates_policy_rejects_unknown_values(tmp_path):

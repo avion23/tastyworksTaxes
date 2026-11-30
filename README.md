@@ -108,43 +108,35 @@ python -m tastyworksTaxes.main transactions.csv
 
 ## Duplicate rows in exports
 
-Tastytrade can export byte-identical rows for one order: an order filled in
-several identical sub-fills (execution legs) and an echo of a single fill are
-indistinguishable from the export alone. Review of real exports found that most
-identical-row groups balance only as real positions (their close quantity
-matches the number of rows), so automatic removal is unsafe.
+Tastytrade exports partial fills of one order as byte-identical rows with the
+same `Order #`. They are real fills: removing them breaks position balances
+("Position close exceeds available position"). The loader therefore keeps every
+identical row by default and logs how many it loaded.
 
-The loader therefore rejects every file containing identical rows unless you
-explicitly opt in. The default `--duplicates fail` raises the
-"ambiguous identical rows" error and requires manual review before accounting.
-`--duplicates keep` loads every byte-identical row as a separate fill and logs
-the loaded count without any financial details:
+If a file was assembled by concatenating export windows that may overlap, a
+real fill can appear twice. For such a file, `--duplicates fail` rejects any
+identical rows so you can review them:
 
 ```bash
-tastyworks-taxes --duplicates keep transactions.csv
+tastyworks-taxes --duplicates fail transactions.csv
 ```
-
-`keep` is only safe for a single-source export that was never assembled by
-concatenating overlapping export windows, where a real fill can appear twice.
-Review the broker activity page before choosing `keep`.
 
 ## Merge non-overlapping exports
 
-The loader sorts normalized transactions from oldest to newest before
-processing. Keeping the merged file in the same order makes it easier to audit:
+Export windows that do not overlap can simply be concatenated. The loader
+sorts transactions from oldest to newest:
 
 ```python
 import pandas as pd
 
 frames = [pd.read_csv(path) for path in ("file1.csv", "file2.csv", "file3.csv")]
 merged = pd.concat(frames, ignore_index=True)
-merged = merged.drop_duplicates()  # only for exact overlap between exports
 merged = merged.sort_values("Date", ascending=True)
 merged.to_csv("transactions.csv", index=False)
 ```
 
-Do not drop rows merely because two legitimate transactions look similar.
-Review overlap boundaries and broker order identifiers before removing anything.
+Do not call `drop_duplicates()`: it deletes real partial fills. If windows
+overlap, cut the overlap by date range before concatenating.
 
 ## Configuration data
 
@@ -178,8 +170,7 @@ reference-rate data; `get_used_rate` remains strict and only accepts exact ECB
 publication dates. A zero amount returns `0.00` EUR without any rate lookup.
 The current 21-column export with the `Total` column between `Order #` and
 `Currency` is accepted in addition to the 20-column export; the `Total` column
-is ignored. Byte-identical rows are handled by the explicit `--duplicates`
-policy described below.
+is ignored. Byte-identical rows are kept as separate fills; see below.
 
 ## Standalone Vorabpauschale utility
 

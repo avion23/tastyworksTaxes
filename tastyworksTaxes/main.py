@@ -20,12 +20,12 @@ def init_argparse() -> argparse.ArgumentParser:
     parser.add_argument("-w", "--write-closed-trades", help="optional output path for the closed trades csv",
                         type=pathlib.Path, required=False)
     parser.add_argument(
-        "--duplicates", choices=['fail', 'keep'], default='fail',
+        "--duplicates", choices=['fail', 'keep'], default='keep',
         help=(
-            "how to treat byte-identical duplicate rows (default: fail). "
-            "'fail' rejects files with identical rows as ambiguous; 'keep' loads "
-            "every byte-identical row as a separate fill and is only safe for a "
-            "single-source export without concatenation overlaps"
+            "how to treat byte-identical rows (default: keep). 'keep' loads every "
+            "identical row as a separate fill: tastytrade exports partial fills of "
+            "one order as identical rows. 'fail' rejects such files, for merged "
+            "exports whose windows may overlap"
         ),
     )
     return parser
@@ -69,13 +69,6 @@ def main() -> None:
                 "tax treatment; this rule is not calculated by this report."
             )
             print("Review these trades manually before using this annual report for a tax filing.\n")
-        if year in getattr(t, "ambiguous_withholding_years", set()):
-            print("*** AMBIGUOUS DIVIDEND WITHHOLDING - NOT FILING-READY ***")
-            print(
-                "A negative dividend cash movement was allocated by the withholding "
-                "heuristic. Review the broker statement before using this annual "
-                "report for a tax filing.\n"
-            )
         unsupported_symbols = getattr(
             t, "unsupported_tax_category_symbols_by_year", {}
         ).get(year, set())

@@ -123,7 +123,7 @@ def test_ambiguous_identical_rows_require_manual_review(tmp_path):
         ValueError,
         match='ambiguous identical rows.*cannot distinguish.*legitimate identical fills',
     ):
-        History.fromFile(source)
+        History.fromFile(source, duplicates='fail')
 
 
 def test_distinct_fills_with_same_broker_order_are_retained(tmp_path):

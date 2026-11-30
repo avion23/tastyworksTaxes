@@ -152,8 +152,8 @@ def test_cli_sorts_annual_report_years(tmp_path, monkeypatch, capsys):
 
 
 @pytest.mark.parametrize("argv_duplicates, expected", [
-    (["--duplicates", "keep"], "keep"),
-    ([], "fail"),
+    (["--duplicates", "fail"], "fail"),
+    ([], "keep"),
 ])
 def test_cli_passes_duplicates_policy_to_tasty(
     tmp_path, monkeypatch, argv_duplicates, expected

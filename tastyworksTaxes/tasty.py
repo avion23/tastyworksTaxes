@@ -45,7 +45,7 @@ logger = logging.getLogger(__name__)
 
 
 class Tasty:
-    def __init__(self, path=None, *, duplicates='fail'):
+    def __init__(self, path=None, *, duplicates='keep'):
         self.yearValues = {}
         self.history = (
             History.fromFile(path, duplicates=duplicates) if path else History()
@@ -55,7 +55,6 @@ class Tasty:
         self.unverified_asset_symbols_by_year = {}
         self.short_stock_trades_by_year = {}
         self.fund_tax_review_years = set()
-        self.ambiguous_withholding_years = set()
         self.unsupported_tax_category_symbols_by_year = {}
         self._withholding_remaining = {}
         self._asset_classification_checks = set()
@@ -85,8 +84,6 @@ class Tasty:
             remaining = self._withholding_remaining.get(key, 0.0)
             negative_amount = -money.usd
             withholding_amount = min(negative_amount, remaining)
-            if withholding_amount > 0:
-                self.ambiguous_withholding_years.add(pay_date.year)
             withholding_ratio = withholding_amount / negative_amount
             year_values.withholdingTax += Money(
                 usd=withholding_amount,
@@ -173,7 +170,6 @@ class Tasty:
             "unverified_asset_symbols_by_year",
             "short_stock_trades_by_year",
             "fund_tax_review_years",
-            "ambiguous_withholding_years",
             "unsupported_tax_category_symbols_by_year",
             "_withholding_remaining",
             "_asset_classification_checks",
@@ -561,7 +557,6 @@ class Tasty:
         self.unverified_asset_symbols_by_year = {}
         self.short_stock_trades_by_year = {}
         self.fund_tax_review_years = set()
-        self.ambiguous_withholding_years = set()
         self.unsupported_tax_category_symbols_by_year = {}
         self._withholding_remaining = {}
         self._asset_classification_checks = set()
