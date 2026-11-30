@@ -28,11 +28,16 @@ def _format_german_report_line(label: str, value: float, width: int = 40) -> str
     value = _round_for_presentation(value)
     formatted = _format_german_number(abs(value))
     sign = "-" if value < 0 else " "
-    return f"{label:<{width}}{sign}{formatted}\n"
+    gap = " " if sign == "-" and len(label) >= width else ""
+    return f"{label:<{width}}{gap}{sign}{formatted}\n"
 
 
-def _kap_2025_fields(values: Values) -> tuple[float, float, float]:
-    """Return VZ 2025 KAP lines 19, 22 and 23 using form signs.
+def _kap_fields(values: Values) -> tuple[float, float, float]:
+    """Return KAP lines 19, 22 and 23 (VZ 2025 numbering) using form signs.
+
+    Line 19 has had the same content since the 2018 investment tax reform:
+    all foreign capital income including stock and option results, without
+    fund income (Anlage KAP-INV). Older years number lines 20-24 differently.
 
     The BFinV VZ 2025 Anlage KAP instructions require foreign disposal results
     in line 19 and repeat losses as positive amounts in lines 22/23. Fund income
@@ -344,17 +349,9 @@ class Printer(object):
         report.waehrungsergebnis_usd = (
             self.values.currencyGains.eur + self.values.currencyLosses.eur
         )
+        line_19, line_22, line_23 = _kap_fields(self.values)
+        report.z19_auslaendische_kapitalertraege = line_19
         if self.assessment_year == 2025:
-            line_19, line_22, line_23 = _kap_2025_fields(self.values)
-            report.z19_auslaendische_kapitalertraege = line_19
             report.z22_verluste_ohne_aktienveraeusserungen = line_22
             report.aktienverluste_z23 = line_23
-            return report
-        report.z19_auslaendische_kapitalertraege = (
-            self.values.dividend.eur
-            + self.values.creditInterest.eur
-            + self.values.securitiesLendingIncome.eur
-            + self.values.fundDistributionTaxable.eur
-            + report.waehrungsergebnis_usd
-        )
         return report

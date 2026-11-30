@@ -33,7 +33,7 @@ def test_rendered_reports_disclose_fees_and_reconcile_option_details():
         == german_report.long_optionen_gesamt
         == 2.66
     )
-    assert "Aktiengebühren (Info; bereits im Nettoergebnis)-1,00" in german
-    assert "Optionsgebühren (Info; bereits im Nettoergebnis)-3,00" in german
+    assert "Aktiengebühren (Info; bereits im Nettoergebnis) -1,00" in german
+    assert "Optionsgebühren (Info; bereits im Nettoergebnis) -3,00" in german
     assert german_report.einzahlungen == -0.004
     assert "-0,00" not in german

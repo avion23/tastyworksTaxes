@@ -75,7 +75,8 @@ def test_annual_reports_reconcile_all_calculated_categories():
         + german.long_optionen_verfallverluste
     ) == 3
     assert german.zinsen_gesamt == german.zinseinnahmen + german.zinsausgaben == 0.5
-    assert german.z19_auslaendische_kapitalertraege == pytest.approx(15.6)
+    # Line 19 holds stock and option results, but no fund income (KAP-INV).
+    assert german.z19_auslaendische_kapitalertraege == pytest.approx(27.0)
     assert (
         german.brokergebuehren,
         german.alle_gebuehren_in_usd,
@@ -161,7 +162,7 @@ def test_non_2025_mapping_preserves_values_but_is_not_filing_ready():
     report = Printer(values, []).generateGermanTaxReport()
     rendered = str(report)
 
-    assert report.z19_auslaendische_kapitalertraege == 185
+    assert report.z19_auslaendische_kapitalertraege == 105
     assert report.aktienverluste_z23 == -30
     assert "ASSESSMENT YEAR UNSPECIFIED" in rendered
     assert "NOT FILING-READY" in rendered
