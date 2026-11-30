@@ -172,6 +172,27 @@ The current 21-column export with the `Total` column between `Order #` and
 `Currency` is accepted in addition to the 20-column export; the `Total` column
 is ignored. Byte-identical rows are kept as separate fills; see below.
 
+## Currency results of the USD cash balance
+
+The TastyTrade cash balance earns credit interest, so the report follows BMF
+letter of 14 May 2025 (Einzelfragen zur Abgeltungsteuer), Rn. 131: currency
+gains and losses of an interest-bearing foreign-currency balance are capital
+income under § 20 Absatz 2 Satz 1 Nummer 7 EStG. Every cash inflow (deposit,
+sale proceeds, premium, dividend, interest) acquires USD at that day's ECB rate;
+every outflow (purchase, fee, withdrawal) disposes of the earliest acquired USD
+first, whether or not it is converted into euro. The balance counts as acquired
+on the day of the first interest credit; earlier movements yield no result.
+Outflows beyond the held USD are margin debt and yield no result; their total is
+logged. The net result is printed as `Währungsergebnis USD (Rn. 131)` and is
+included in line 19, with losses repeated in line 22 for VZ 2025. Losses are
+general capital losses, not restricted to the stock-loss pot.
+
+Treating a securities purchase from the balance as a disposal of USD is the
+administration's reading and is contested (FG Rheinland-Pfalz, 08.10.2025,
+4 V 1436/25). If you file a different position, subtract the printed line and
+disclose the deviation. Run the full account history: a partial export does
+not know the USD held at its start.
+
 ## Standalone Vorabpauschale utility
 
 `tastyworksTaxes.vorabpauschale.calculate_vorabpauschale` is a standalone

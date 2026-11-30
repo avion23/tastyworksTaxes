@@ -221,6 +221,7 @@ def test_non_2025_german_render_preserves_legacy_labels_and_order(assessment_yea
         'Zinseinnahmen',
         'Zinsausgaben',
         'Zinsen insgesamt',
+        'Währungsergebnis USD (Rn. 131)',
         'Z19 Ausländische Kapitalerträge',
         'Z21 Termingeschäfte+Stillhalter',
         'Z24 Termingeschäftsverluste',

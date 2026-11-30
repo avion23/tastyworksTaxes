@@ -49,8 +49,13 @@ def _kap_2025_fields(values: Values) -> tuple[float, float, float]:
         values.stockLosses.eur,
         values.z21_termingeschaefsgewinne.eur,
         values.z24_termingeschaefte_verluste.eur,
+        values.currencyGains.eur,
+        values.currencyLosses.eur,
     ))
-    line_22 = max(0.0, -values.z24_termingeschaefte_verluste.eur)
+    line_22 = (
+        max(0.0, -values.z24_termingeschaefte_verluste.eur)
+        - values.currencyLosses.eur
+    )
     line_23 = max(0.0, -values.stockLosses.eur)
     return line_19, line_22, line_23
 
@@ -145,6 +150,7 @@ class GermanTaxReport(object):
     zinsausgaben: float = 0
     zinsen_gesamt: float = 0
     z19_auslaendische_kapitalertraege: float = 0
+    waehrungsergebnis_usd: float = 0
     # Former line names are retained as diagnostic component identifiers.
     z21_termingeschaefsgewinne: float = 0
     z24_termingeschaefte_verluste: float = 0
@@ -227,6 +233,7 @@ class GermanTaxReport(object):
             ('Zinseinnahmen', self.zinseinnahmen),
             ('Zinsausgaben', self.zinsausgaben),
             ('Zinsen insgesamt', self.zinsen_gesamt),
+            ('Währungsergebnis USD (Rn. 131)', self.waehrungsergebnis_usd),
             (line_19_label, self.z19_auslaendische_kapitalertraege),
             *([] if is_vz_2025 else [
                 ('Z21 Termingeschäfte+Stillhalter', self.z21_termingeschaefsgewinne),
@@ -334,6 +341,9 @@ class Printer(object):
         report.z24_termingeschaefte_verluste = self.values.z24_termingeschaefte_verluste.eur
         report.wertpapierleihe_einkommen = self.values.securitiesLendingIncome.eur
         report.zinsen_gesamt = self.values.creditInterest.eur + self.values.debitInterest.eur
+        report.waehrungsergebnis_usd = (
+            self.values.currencyGains.eur + self.values.currencyLosses.eur
+        )
         if self.assessment_year == 2025:
             line_19, line_22, line_23 = _kap_2025_fields(self.values)
             report.z19_auslaendische_kapitalertraege = line_19
@@ -345,5 +355,6 @@ class Printer(object):
             + self.values.creditInterest.eur
             + self.values.securitiesLendingIncome.eur
             + self.values.fundDistributionTaxable.eur
+            + report.waehrungsergebnis_usd
         )
         return report

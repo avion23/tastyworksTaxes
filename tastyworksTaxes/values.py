@@ -45,6 +45,9 @@ class Values(object):
     # Appended fields preserve the positional constructor order above.
     fundGrossLosses: Money = field(default_factory=Money)
     fundTaxReviewRequired: bool = False
+    # BMF 14.05.2025 Rn. 131: realized results of the interest-bearing USD balance.
+    currencyGains: Money = field(default_factory=Money)
+    currencyLosses: Money = field(default_factory=Money)
 
     def __str__(self):
         """Pretty-print every annual value without double-encoding JSON."""

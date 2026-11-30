@@ -1,6 +1,7 @@
 from tastyworksTaxes.values import Values
 from tastyworksTaxes.transaction import Transaction
-from tastyworksTaxes.money import Money
+from tastyworksTaxes.money import Money, convert_usd_to_eur
+from tastyworksTaxes.currency_gains import realized_currency_results
 from tastyworksTaxes.history import History
 from tastyworksTaxes.asset_classifier import AssetClassifier
 from tastyworksTaxes.position_manager import (
@@ -395,6 +396,36 @@ class Tasty:
             }:
                 self.position_manager.add_position(Transaction(row))
         self.position_manager.validate_no_pending_adjustments()
+        self._record_currency_results(chronological_history)
+
+    def _record_currency_results(self, history):
+        subcode = history[Fields.TRANSACTION_SUBCODE.value]
+        interest_rows = (subcode == "Credit Interest") | (
+            (subcode == "Deposit")
+            & (history["Description"] == "INTEREST ON CREDIT BALANCE")
+        )
+        if not interest_rows.any():
+            return
+        interest_start = history.loc[interest_rows, Fields.DATE_TIME.value].min().date()
+        fees = history["Fees"].fillna(0.0)
+        flows = [
+            (moment.date(), amount - fee, convert_usd_to_eur(1.0, moment.date()))
+            for moment, amount, fee in zip(
+                history[Fields.DATE_TIME.value], history[Fields.AMOUNT.value], fees
+            )
+            if amount - fee != 0
+        ]
+        results = realized_currency_results(flows, interest_start)
+        for year, result in results.by_year.items():
+            year_values = self.year(year)
+            year_values.currencyGains += Money(eur=result.gains_eur)
+            year_values.currencyLosses += Money(eur=result.losses_eur)
+        if results.margin_funded_usd:
+            logger.warning(
+                "%.2f USD of outflows exceeded the held USD balance (margin); "
+                "no currency result was computed for them",
+                results.margin_funded_usd,
+            )
 
     def getYearlyTrades(self):
         if not self.position_manager.closed_trades:
