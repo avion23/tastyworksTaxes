@@ -316,7 +316,7 @@ class TestTasty:
 
 def test_fund_distribution_booked_as_deposit_is_fund_income():
     t = Tasty()
-    row = Transaction.fromString("2025-04-07T20:00:00+0000,Money Movement,Deposit,,PULS,Equity,PGIM ETF TRUST,3.25,0,,0,0.00,,PULS,PULS,,,,123456,USD")
+    row = Transaction.fromString("2025-06-02T20:00:00+0000,Money Movement,Deposit,,PULS,Equity,PGIM ETF TRUST,7.25,0,,0,0.00,,PULS,PULS,,,,123456,USD")
     t.moneyMovement(row)
     assert t.year(2025).deposit.usd == 0
-    assert t.year(2025).fundDistributions.usd == pytest.approx(3.59)
+    assert t.year(2025).fundDistributions.usd == pytest.approx(7.25)
