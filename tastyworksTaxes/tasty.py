@@ -58,6 +58,7 @@ class Tasty:
         self.fund_tax_review_years = set()
         self.unsupported_tax_category_symbols_by_year = {}
         self._withholding_remaining = {}
+        self._withholding_issuer_symbols = {}
         self._asset_classification_checks = set()
 
     def year(self, year):
@@ -66,15 +67,25 @@ class Tasty:
         return self.yearValues[year]
 
     def _record_withholding_refund(self, transaction, money, year_values):
+        if money.usd <= 0:
+            raise ValueError(
+                "Deposit-booked withholding-tax refund must have a positive amount"
+            )
         pay_date = transaction.loc[Fields.DATE_TIME.value].date()
-        symbol = transaction.getSymbol()
-        self._checkAssetClassification(symbol, PositionType.stock, pay_date)
-        classification = self.classifier.classify_for_tax(
-            symbol, PositionType.stock, pay_date
-        )
-        if self.classifier.get_tax_category(classification) == "KAP-INV":
-            year_values.fundTaxReviewRequired = True
-            self.fund_tax_review_years.add(pay_date.year)
+        raw_symbol = str(transaction.loc[Fields.SYMBOL.value]).strip()
+        if raw_symbol and raw_symbol.lower() != "nan":
+            symbols = {raw_symbol}
+        else:
+            desc = str(transaction.loc["Description"]).strip().upper()
+            symbols = set(self._withholding_issuer_symbols.get(desc, ()))
+        for symbol in sorted(symbols):
+            self._checkAssetClassification(symbol, PositionType.stock, pay_date)
+            classification = self.classifier.classify_for_tax(
+                symbol, PositionType.stock, pay_date
+            )
+            if self.classifier.get_tax_category(classification) == "KAP-INV":
+                year_values.fundTaxReviewRequired = True
+                self.fund_tax_review_years.add(pay_date.year)
         year_values.withholdingTaxRefund += money
 
     def _record_cash_dividend(self, transaction, money, year_values):
@@ -149,11 +160,14 @@ class Tasty:
             case "Fee":
                 year_values.fee += m
             case "Deposit":
+                symbol_text = str(t.loc["Symbol"]).strip()
+                has_symbol = bool(symbol_text) and symbol_text.lower() != "nan"
+                norm_desc = str(desc).strip().upper() if isinstance(desc, str) else ""
                 if desc == "INTEREST ON CREDIT BALANCE":
                     year_values.creditInterest += m
-                elif str(t.loc["Symbol"]).strip() not in {"", "nan"}:
+                elif has_symbol or norm_desc in self._withholding_issuer_symbols:
                     # Tastytrade books prior-year US NRA withholding-tax refunds
-                    # as a Deposit carrying the security symbol (not new income).
+                    # as a Deposit carrying the security symbol or trust issuer.
                     self._record_withholding_refund(t, m, year_values)
                 else:
                     year_values.deposit += m
@@ -189,6 +203,7 @@ class Tasty:
             "fund_tax_review_years",
             "unsupported_tax_category_symbols_by_year",
             "_withholding_remaining",
+            "_withholding_issuer_symbols",
             "_asset_classification_checks",
         )
         original_state = {name: getattr(self, name) for name in state_names}
@@ -402,6 +417,13 @@ class Tasty:
             for key, values in amounts
             if (values > 0).any() and (values < 0).any()
         }
+        issuer_symbols: dict[str, set[str]] = {}
+        for _, div_row in dividends.loc[dividends[Fields.AMOUNT.value] < 0].iterrows():
+            div_desc = str(div_row["Description"]).strip().upper()
+            div_sym = str(div_row[Fields.SYMBOL.value]).strip()
+            if div_desc and div_desc != "NAN" and div_sym and div_sym.lower() != "nan":
+                issuer_symbols.setdefault(div_desc, set()).add(div_sym)
+        self._withholding_issuer_symbols = issuer_symbols
         for _, row in chronological_history.iterrows():
             transaction_code = row.loc["Transaction Code"]
             if transaction_code == TransactionCode.MONEY_MOVEMENT.value:
@@ -639,6 +661,7 @@ class Tasty:
         self.fund_tax_review_years = set()
         self.unsupported_tax_category_symbols_by_year = {}
         self._withholding_remaining = {}
+        self._withholding_issuer_symbols = {}
         self._asset_classification_checks = set()
 
     def run(self):

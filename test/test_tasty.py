@@ -335,6 +335,9 @@ def test_withholding_refund_booked_as_deposit_is_not_fund_income():
 
 
 def test_withholding_refund_deposit_feeds_usd_cash_fifo():
+    from datetime import date
+    from tastyworksTaxes.money import convert_usd_to_eur
+
     t = Tasty()
     t.history = pd.DataFrame([
         Transaction.fromString(
@@ -352,6 +355,43 @@ def test_withholding_refund_deposit_feeds_usd_cash_fifo():
     ])
     t.processTransactionHistory()
     values = t.year(2025)
+    r_jan = convert_usd_to_eur(1.0, date(2025, 1, 10))
+    r_apr = convert_usd_to_eur(1.0, date(2025, 4, 7))
+    r_jun = convert_usd_to_eur(1.0, date(2025, 6, 2))
+    expected_loss = 1.0 * (r_jun - r_jan) + 99.0 * (r_jun - r_apr)
     assert values.withholdingTaxRefund.usd == pytest.approx(100.00)
     assert values.fundDistributions.usd == 0
-    assert values.currencyGains.eur != 0 or values.currencyLosses.eur != 0
+    assert values.currencyLosses.eur == pytest.approx(expected_loss)
+    assert values.currencyLosses.eur < -1.0
+
+
+def test_negative_symbol_deposit_is_rejected():
+    t = Tasty()
+    bad = Transaction.fromString(
+        "2025-04-07T23:00:00+0200,Money Movement,Deposit,,VGSH,Equity,"
+        "VANGUARD SCOTTSDALE FUNDS,-4.20,0,,0,0.00,,VGSH,VGSH,,,,123456,USD"
+    )
+    with pytest.raises(ValueError, match="positive amount"):
+        t.moneyMovement(bad)
+
+
+def test_symbolless_deposit_matching_withholding_issuer_is_refund():
+    t = Tasty()
+    t.history = pd.DataFrame([
+        Transaction.fromString(
+            "2025-10-17T23:00:00+0200,Money Movement,Dividend,,MSTY,Equity,"
+            "TIDAL TRUST II,121.48,0,,0,0.00,,MSTY,MSTY,,,,1,USD"
+        ),
+        Transaction.fromString(
+            "2025-10-17T23:00:00+0200,Money Movement,Dividend,,MSTY,Equity,"
+            "TIDAL TRUST II,-18.22,0,,0,0.00,,MSTY,MSTY,,,,2,USD"
+        ),
+        Transaction.fromString(
+            "2026-03-19T18:00:00-0300,Money Movement,Deposit,,,,"
+            "TIDAL TRUST II,18.22,0,,0,0.00,,,,,,,3,USD"
+        ),
+    ])
+    t.processTransactionHistory()
+    assert t.year(2026).deposit.usd == 0
+    assert t.year(2026).withholdingTaxRefund.usd == pytest.approx(18.22)
+    assert t.year(2026).fundTaxReviewRequired is True
