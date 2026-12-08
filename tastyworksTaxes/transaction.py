@@ -1,7 +1,8 @@
 from datetime import datetime
+from decimal import Decimal
 import pandas as pd
 from io import StringIO
-from tastyworksTaxes.money import Money, convert_usd_to_eur
+from tastyworksTaxes.money import Money, convert_usd_to_eur, to_decimal
 from tastyworksTaxes.position import PositionType
 
 class Transaction(pd.core.series.Series):
@@ -48,12 +49,15 @@ class Transaction(pd.core.series.Series):
         csv = header + "\n" + line
 
         try:
-            df_raw = pd.read_csv(StringIO(csv))
+            df_raw = pd.read_csv(
+                StringIO(csv),
+                dtype=object,
+                keep_default_na=False,
+            )
         except pd.errors.ParserError as e:
             raise ValueError(f"Could not parse '{line}' as Transaction. Original error: {str(e)}") from e
 
         df = History._transform(df_raw)
-        df['Amount'] = df['Amount'].replace('', '0').astype(float)
 
         addEuroConversion(df)
         return Transaction(df.squeeze())
@@ -104,7 +108,7 @@ class Transaction(pd.core.series.Series):
         else:
             raise ValueError(f"Couldn't identify if it is stock, call or put. Entry was '{self}")
 
-    def getQuantity(self) -> float:
+    def getQuantity(self) -> Decimal:
         def get_sign_based_on_subcode(subcode: str, buy_sell: str) -> int:
             sign_mapping = {
                 "Buy to Open": 1,
@@ -133,7 +137,7 @@ class Transaction(pd.core.series.Series):
         sign = get_sign_based_on_subcode(subcode, buy_sell)
         quantity = self.loc["Quantity"]
 
-        return sign * float(quantity)
+        return sign * to_decimal(quantity)
 
     def setQuantity(self, quantity: float):
         transaction_code = self.loc["Transaction Code"]
@@ -170,10 +174,7 @@ class Transaction(pd.core.series.Series):
         self["AmountEuro"] = money.eur
 
     def getFees(self) -> Money:
-        v = Money()
-        v.usd = self["Fees"]
-        v.eur = self["FeesEuro"]
-        return v
+        return Money(usd=self["Fees"], eur=self["FeesEuro"])
 
     def setFees(self, money: Money):
         self["Fees"] = money.usd
@@ -183,6 +184,8 @@ class Transaction(pd.core.series.Series):
         d = self.loc["Expiration Date"]
         return d
 
-    def getStrike(self) -> float:
+    def getStrike(self) -> Decimal:
         strike = self.loc["Strike"]
-        return strike
+        if strike is None or pd.isna(strike) or str(strike).strip() == "":
+            return strike
+        return to_decimal(strike)

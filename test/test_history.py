@@ -1,5 +1,6 @@
 import logging
 from datetime import datetime, timezone
+from decimal import Decimal
 
 import pytest
 import pandas as pd
@@ -44,8 +45,8 @@ def test_internal_format_csv_loads_and_normalizes(tmp_path):
     assert hist.loc[1, "Quantity"] == 0
     assert hist.loc[1, "Fees"] == 0
     assert pd.isna(hist.loc[1, "Expiration Date"])
-    assert hist.loc[0, "Strike"] == 22.5
-    assert hist.loc[0, "Price"] == 0.43
+    assert hist.loc[0, "Strike"] == Decimal("22.5")
+    assert hist.loc[0, "Price"] == Decimal("0.43")
 
 
 def test_internal_format_invalid_numeric_raises(tmp_path):

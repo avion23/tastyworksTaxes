@@ -1,65 +1,99 @@
-from tastyworksTaxes.values import Values
-from tastyworksTaxes.transaction import Transaction
-from tastyworksTaxes.money import Money, convert_usd_to_eur
-from tastyworksTaxes.currency_gains import realized_currency_results
-from tastyworksTaxes.history import History
+import copy
+from datetime import datetime
+from decimal import Decimal
+import logging
+import os
+
+import pandas as pd
+
 from tastyworksTaxes.asset_classifier import AssetClassifier
+from tastyworksTaxes.constants import (
+    Fields,
+    OpenClose,
+    TransactionCode,
+    TransactionSubcode,
+)
+from tastyworksTaxes.engine.cashflows import (
+    apply_money_movement,
+    prepare_dividend_withholding,
+    record_cash_dividend,
+    record_currency_results,
+    record_withholding_refund,
+)
+from tastyworksTaxes.engine.classification_audit import (
+    as_date,
+    check_asset_classification,
+    check_stock_holding_classifications,
+    check_trade_asset_classifications,
+    stock_holding_periods,
+)
+from tastyworksTaxes.engine.reconciliation import (
+    ReconciliationError,
+    ReconciliationReport,
+    reconcile_pipeline,
+)
+from tastyworksTaxes.fifo_processor import TradeResult
+from tastyworksTaxes.history import History
+from tastyworksTaxes.money import Money, to_decimal
+from tastyworksTaxes.position import PositionType
 from tastyworksTaxes.position_manager import (
     ACTUAL_DELIVERED_SHARES_FIELD,
     OPTION_SETTLEMENT_FIELD,
     PositionManager,
 )
-from tastyworksTaxes.position import PositionType
-from tastyworksTaxes.constants import (
-    TransactionCode,
-    TransactionSubcode,
-    OpenClose,
-    Fields,
-)
 from tastyworksTaxes.trade_calculator import (
-    calculate_option_sum,
-    calculate_long_option_profits,
-    calculate_long_option_losses,
-    calculate_long_option_total_losses,
-    calculate_short_option_profits,
-    calculate_short_option_losses,
-    calculate_option_differential,
-    calculate_stock_profits,
-    calculate_stock_losses,
-    calculate_fund_gross_profits,
-    calculate_fund_gross_losses,
-    calculate_fund_profits,
-    calculate_fund_losses,
-    calculate_stock_fees,
-    calculate_other_fees,
     calculate_fees_sum,
-    get_stock_trades,
+    calculate_fund_gross_losses,
+    calculate_fund_gross_profits,
+    calculate_fund_losses,
+    calculate_fund_profits,
+    calculate_long_option_losses,
+    calculate_long_option_profits,
+    calculate_long_option_total_losses,
+    calculate_option_differential,
+    calculate_option_sum,
+    calculate_other_fees,
+    calculate_short_option_losses,
+    calculate_short_option_profits,
+    calculate_stock_fees,
+    calculate_stock_losses,
+    calculate_stock_profits,
 )
-import copy
-import logging
-import math
-from datetime import date, datetime
-
-import pandas as pd
+from tastyworksTaxes.transaction import Transaction
+from tastyworksTaxes.values import Values
 
 logger = logging.getLogger(__name__)
 
 
+def _load_history(path, *, duplicates: str) -> History:
+    if not path:
+        return History()
+    if isinstance(path, (str, os.PathLike)) or hasattr(path, "read"):
+        return History.fromFile(path, duplicates=duplicates)
+    paths = list(path)
+    if not paths:
+        return History()
+    if len(paths) == 1:
+        return History.fromFile(paths[0], duplicates=duplicates)
+    return History.fromFiles(paths, duplicates=duplicates)
+
+
 class Tasty:
-    def __init__(self, path=None, *, duplicates='keep'):
+    def __init__(self, path=None, *, duplicates="keep"):
         self.yearValues = {}
-        self.history = (
-            History.fromFile(path, duplicates=duplicates) if path else History()
-        )
+        self.history = _load_history(path, duplicates=duplicates)
         self.position_manager = PositionManager()
         self.classifier = AssetClassifier()
         self.unverified_asset_symbols_by_year = {}
         self.short_stock_trades_by_year = {}
         self.fund_tax_review_years = set()
         self.unsupported_tax_category_symbols_by_year = {}
+        self.reconciliation_report: ReconciliationReport | None = None
         self._withholding_remaining = {}
         self._withholding_issuer_symbols = {}
         self._asset_classification_checks = set()
+        self._last_currency_flows = []
+        self._last_currency_results = None
 
     def year(self, year):
         if year not in self.yearValues:
@@ -67,124 +101,37 @@ class Tasty:
         return self.yearValues[year]
 
     def _record_withholding_refund(self, transaction, money, year_values):
-        if money.usd <= 0:
-            raise ValueError(
-                "Deposit-booked withholding-tax refund must have a positive amount"
-            )
-        pay_date = transaction.loc[Fields.DATE_TIME.value].date()
-        raw_symbol = str(transaction.loc[Fields.SYMBOL.value]).strip()
-        if raw_symbol and raw_symbol.lower() != "nan":
-            symbols = {raw_symbol}
-        else:
-            desc = str(transaction.loc["Description"]).strip().upper()
-            symbols = set(self._withholding_issuer_symbols.get(desc, ()))
-        for symbol in sorted(symbols):
-            self._checkAssetClassification(symbol, PositionType.stock, pay_date)
-            classification = self.classifier.classify_for_tax(
-                symbol, PositionType.stock, pay_date
-            )
-            if self.classifier.get_tax_category(classification) == "KAP-INV":
-                year_values.fundTaxReviewRequired = True
-                self.fund_tax_review_years.add(pay_date.year)
-        year_values.withholdingTaxRefund += money
+        record_withholding_refund(
+            transaction,
+            money,
+            year_values,
+            withholding_issuer_symbols=self._withholding_issuer_symbols,
+            check_classification_fn=self._checkAssetClassification,
+            classifier=self.classifier,
+            fund_tax_review_years=self.fund_tax_review_years,
+        )
 
     def _record_cash_dividend(self, transaction, money, year_values):
-        pay_date = transaction.loc[Fields.DATE_TIME.value].date()
-        symbol = transaction.getSymbol()
-        self._checkAssetClassification(symbol, PositionType.stock, pay_date)
-        classification = self.classifier.classify_for_tax(
-            symbol, PositionType.stock, pay_date
-        )
-        tax_category = self.classifier.get_tax_category(classification)
-        if tax_category not in {"KAP", "KAP-INV"}:
-            return
-        is_fund = tax_category == "KAP-INV"
-        if is_fund:
-            year_values.fundTaxReviewRequired = True
-            self.fund_tax_review_years.add(pay_date.year)
-
-        if money.usd < 0:
-            key = (transaction.getDate(), symbol)
-            remaining = self._withholding_remaining.get(key, 0.0)
-            negative_amount = -money.usd
-            withholding_amount = min(negative_amount, remaining)
-            withholding_ratio = withholding_amount / negative_amount
-            year_values.withholdingTax += Money(
-                usd=withholding_amount,
-                eur=-money.eur * withholding_ratio,
-            )
-            year_values.paidDividend += Money(
-                usd=-(negative_amount - withholding_amount),
-                eur=money.eur * (1 - withholding_ratio),
-            )
-            self._withholding_remaining[key] = remaining - withholding_amount
-            return
-
-        if not is_fund:
-            year_values.dividend += money
-            return
-
-        exemption = self.classifier.get_exemption_percentage_for(
-            symbol, PositionType.stock, pay_date
-        ) / 100.0
-        year_values.fundDistributions += money
-        year_values.fundDistributionExempt += Money(
-            usd=money.usd * exemption, eur=money.eur * exemption
-        )
-        year_values.fundDistributionTaxable += Money(
-            usd=money.usd * (1 - exemption), eur=money.eur * (1 - exemption)
+        record_cash_dividend(
+            transaction,
+            money,
+            year_values,
+            withholding_remaining=self._withholding_remaining,
+            check_classification_fn=self._checkAssetClassification,
+            classifier=self.classifier,
+            fund_tax_review_years=self.fund_tax_review_years,
         )
 
     def moneyMovement(self, row):
-        import re
-
-        t = Transaction(row)
-        m = Money(row=row)
-        year_values = self.year(t.getYear())
-        desc = t.loc["Description"]
-
-        match t.loc["Transaction Subcode"]:
-            case "Transfer":
-                year_values.transfer += m
-            case "Withdrawal":
-                if isinstance(desc, str) and "Wire Funds Received" in desc:
-                    year_values.deposit += m
-                elif isinstance(desc, str) and re.match(
-                    r".*FROM \d{2}/\d{2} THRU \d{2}/\d{2} @.*", desc
-                ):
-                    year_values.debitInterest += m
-                else:
-                    year_values.withdrawal += m
-            case "Balance Adjustment":
-                year_values.balanceAdjustment += m
-            case "Fee":
-                year_values.fee += m
-            case "Deposit":
-                symbol_text = str(t.loc["Symbol"]).strip()
-                has_symbol = bool(symbol_text) and symbol_text.lower() != "nan"
-                norm_desc = str(desc).strip().upper() if isinstance(desc, str) else ""
-                if desc == "INTEREST ON CREDIT BALANCE":
-                    year_values.creditInterest += m
-                elif has_symbol or norm_desc in self._withholding_issuer_symbols:
-                    # Tastytrade books prior-year US NRA withholding-tax refunds
-                    # as a Deposit carrying the security symbol or trust issuer.
-                    self._record_withholding_refund(t, m, year_values)
-                else:
-                    year_values.deposit += m
-            case "Credit Interest":
-                year_values.creditInterest += m
-            case "Debit Interest":
-                year_values.debitInterest += m
-            case "Special Dividend":
-                if t.isOption():
-                    return
-                self._record_cash_dividend(t, m, year_values)
-            case "Dividend":
-                self._record_cash_dividend(t, m, year_values)
-            case "Fully Paid Stock Lending Income":
-                year_values.securitiesLendingIncome += m
-            case _:
-                raise ValueError("Unsupported transaction subcode in input history")
+        apply_money_movement(
+            row,
+            year_fn=self.year,
+            withholding_remaining=self._withholding_remaining,
+            withholding_issuer_symbols=self._withholding_issuer_symbols,
+            check_classification_fn=self._checkAssetClassification,
+            classifier=self.classifier,
+            fund_tax_review_years=self.fund_tax_review_years,
+        )
 
     def print(self):
         for key in sorted(self.yearValues):
@@ -202,9 +149,12 @@ class Tasty:
             "short_stock_trades_by_year",
             "fund_tax_review_years",
             "unsupported_tax_category_symbols_by_year",
+            "reconciliation_report",
             "_withholding_remaining",
             "_withholding_issuer_symbols",
             "_asset_classification_checks",
+            "_last_currency_flows",
+            "_last_currency_results",
         )
         original_state = {name: getattr(self, name) for name in state_names}
         for name, value in original_state.items():
@@ -304,22 +254,18 @@ class Tasty:
         )
         settlement_semantic = pd.Series("", index=self.history.index, dtype="object")
         actual_delivered_shares = pd.Series(
-            float("nan"), index=self.history.index, dtype="float64"
+            [None] * len(self.history), index=self.history.index, dtype="object"
         )
         option_groups = {}
         stock_groups = {}
 
-        def settlement_number(value, field_name):
+        def settlement_number(value, field_name) -> Decimal:
             try:
-                number = abs(float(value))
+                number = abs(to_decimal(value))
             except (TypeError, ValueError) as exc:
                 raise ValueError(
                     f"Invalid option settlement {field_name}: {value!r}"
                 ) from exc
-            if not math.isfinite(number):
-                raise ValueError(
-                    f"Invalid option settlement {field_name}: {value!r}"
-                )
             return round(number, 8)
 
         for index in range(len(self.history)):
@@ -333,11 +279,12 @@ class Tasty:
                 else:
                     direction = "sell" if call_put == "C" else "buy"
                 shares = settlement_number(
-                    row[Fields.QUANTITY.value] * row[Fields.MULTIPLIER.value],
+                    to_decimal(row[Fields.QUANTITY.value])
+                    * to_decimal(row[Fields.MULTIPLIER.value]),
                     "share quantity",
                 )
                 notional = settlement_number(
-                    row[Fields.STRIKE.value] * shares, "notional"
+                    to_decimal(row[Fields.STRIKE.value]) * shares, "notional"
                 )
                 underlying = str(row[Fields.UNDERLYING_SYMBOL.value]).strip()
                 key = (date_iso, underlying, direction, notional)
@@ -397,33 +344,9 @@ class Tasty:
                 "_settlement_order",
             ])
         )
-        cash_dividend_rows = (
-            chronological_history[Fields.TRANSACTION_SUBCODE.value]
-            == "Dividend"
-        ) | (
-            (
-                chronological_history[Fields.TRANSACTION_SUBCODE.value]
-                == TransactionSubcode.SPECIAL_DIVIDEND.value
-            )
-            & ~chronological_history[Fields.CALL_PUT.value].isin(["C", "P"])
+        self._withholding_remaining, self._withholding_issuer_symbols = (
+            prepare_dividend_withholding(chronological_history)
         )
-        dividends = chronological_history.loc[cash_dividend_rows]
-        dividend_dates = dividends[Fields.DATE_TIME.value].dt.date.astype(str)
-        amounts = dividends.assign(_pay_date=dividend_dates).groupby(
-            ["_pay_date", Fields.SYMBOL.value]
-        )[Fields.AMOUNT.value]
-        self._withholding_remaining = {
-            key: min(values[values > 0].sum(), -values[values < 0].sum())
-            for key, values in amounts
-            if (values > 0).any() and (values < 0).any()
-        }
-        issuer_symbols: dict[str, set[str]] = {}
-        for _, div_row in dividends.loc[dividends[Fields.AMOUNT.value] < 0].iterrows():
-            div_desc = str(div_row["Description"]).strip().upper()
-            div_sym = str(div_row[Fields.SYMBOL.value]).strip()
-            if div_desc and div_desc != "NAN" and div_sym and div_sym.lower() != "nan":
-                issuer_symbols.setdefault(div_desc, set()).add(div_sym)
-        self._withholding_issuer_symbols = issuer_symbols
         for _, row in chronological_history.iterrows():
             transaction_code = row.loc["Transaction Code"]
             if transaction_code == TransactionCode.MONEY_MOVEMENT.value:
@@ -437,39 +360,12 @@ class Tasty:
         self._record_currency_results(chronological_history)
 
     def _record_currency_results(self, history):
-        subcode = history[Fields.TRANSACTION_SUBCODE.value]
-        interest_rows = (subcode == "Credit Interest") | (
-            (subcode == "Deposit")
-            & (history["Description"] == "INTEREST ON CREDIT BALANCE")
-        )
-        if not interest_rows.any():
-            return
-        interest_start = history.loc[interest_rows, Fields.DATE_TIME.value].min().date()
-        fees = history["Fees"].fillna(0.0)
-        flows = [
-            (moment.date(), amount - fee, convert_usd_to_eur(1.0, moment.date()))
-            for moment, amount, fee in zip(
-                history[Fields.DATE_TIME.value], history[Fields.AMOUNT.value], fees
-            )
-            if amount - fee != 0
-        ]
-        results = realized_currency_results(flows, interest_start)
-        for year, result in results.by_year.items():
-            year_values = self.year(year)
-            year_values.currencyGains += Money(eur=result.gains_eur)
-            year_values.currencyLosses += Money(eur=result.losses_eur)
-        if results.margin_funded_usd:
-            logger.warning(
-                "%.2f USD of outflows exceeded the held USD balance (margin); "
-                "no currency result was computed for them",
-                results.margin_funded_usd,
-            )
+        flows, results = record_currency_results(history, year_fn=self.year)
+        self._last_currency_flows = flows
+        self._last_currency_results = results
 
     def getYearlyTrades(self):
-        from datetime import datetime
         from collections import defaultdict
-        from tastyworksTaxes.position import PositionType
-        from tastyworksTaxes.fifo_processor import TradeResult
 
         def _parse_year(date_str):
             if isinstance(date_str, str):
@@ -562,96 +458,39 @@ class Tasty:
 
     @staticmethod
     def _as_date(value):
-        if isinstance(value, datetime):
-            return value.date()
-        if isinstance(value, date):
-            return value
-        return date.fromisoformat(str(value)[:10])
+        return as_date(value)
 
     def _checkAssetClassification(self, symbol, position_type, operation_date):
-        operation_date = self._as_date(operation_date)
-        if not self.classifier.is_verified(symbol, position_type, operation_date):
-            self.unverified_asset_symbols_by_year.setdefault(
-                operation_date.year, set()
-            ).add(symbol)
-
-        warning_state = self.classifier.unsupported_asset_state(symbol, operation_date)
-        key = symbol, position_type, operation_date.year, warning_state
-        if warning_state is None or key in self._asset_classification_checks:
-            return
-        self._asset_classification_checks.add(key)
-        warning_kind, _ = warning_state
-        if warning_kind == "unsupported_tax_category":
-            self.unsupported_tax_category_symbols_by_year.setdefault(
-                operation_date.year, set()
-            ).add(symbol)
-            logger.warning("Unsupported tax category requires manual review")
-            return
-        logger.warning("Asset classification requires manual review")
+        check_asset_classification(
+            self.classifier,
+            symbol,
+            position_type,
+            operation_date,
+            unverified_by_year=self.unverified_asset_symbols_by_year,
+            unsupported_by_year=self.unsupported_tax_category_symbols_by_year,
+            seen_checks=self._asset_classification_checks,
+        )
 
     def _stockHoldingPeriods(self):
-        periods = [
-            (
-                trade.symbol,
-                self._as_date(trade.opening_date),
-                self._as_date(trade.closing_date),
-            )
-            for trade in self.position_manager.closed_trades
-            if trade.position_type == PositionType.stock
-        ]
-
-        open_stock_lots = [
-            lot for lot in self.position_manager.get_all_open_lots()
-            if lot.position_type == PositionType.stock and not lot.is_empty()
-        ]
-        known_dates = [period_date for _, start, end in periods for period_date in (start, end)]
-        known_dates.extend(self._as_date(lot.date) for lot in open_stock_lots)
-        if not self.history.empty and Fields.DATE_TIME.value in self.history:
-            history_dates = self.history[Fields.DATE_TIME.value].dropna()
-            if not history_dates.empty:
-                known_dates.append(self._as_date(history_dates.max()))
-        if self.yearValues:
-            known_dates.append(date(max(self.yearValues), 12, 31))
-
-        scope_end = max(known_dates) if known_dates else None
-        if scope_end is not None:
-            periods.extend(
-                (lot.symbol, self._as_date(lot.date), scope_end)
-                for lot in open_stock_lots
-            )
-        return periods
+        return stock_holding_periods(
+            self.position_manager.closed_trades,
+            self.position_manager.get_all_open_lots(),
+            self.history,
+            self.yearValues,
+        )
 
     def _checkStockHoldingClassifications(self):
-        exposure_years = set()
-        for symbol, acquired, disposed_or_scope_end in self._stockHoldingPeriods():
-            if disposed_or_scope_end < acquired:
-                continue
-            for year in range(acquired.year, disposed_or_scope_end.year + 1):
-                exposure_years.add(year)
-                period_start = max(acquired, date(year, 1, 1))
-                period_end = min(disposed_or_scope_end, date(year, 12, 31))
-                for checkpoint in self.classifier.effective_checkpoints(
-                    symbol, period_start, period_end
-                ):
-                    self._checkAssetClassification(
-                        symbol, PositionType.stock, checkpoint
-                    )
-                    classification = self.classifier.classify_for_tax(
-                        symbol, PositionType.stock, checkpoint
-                    )
-                    if self.classifier.get_tax_category(classification) == "KAP-INV":
-                        self.fund_tax_review_years.add(year)
-        return exposure_years
+        return check_stock_holding_classifications(
+            self.classifier,
+            self._stockHoldingPeriods(),
+            check_fn=self._checkAssetClassification,
+            fund_tax_review_years=self.fund_tax_review_years,
+        )
 
     def _checkAssetClassifications(self, trades):
-        stock_trades = get_stock_trades(trades)
-        if not stock_trades:
-            return
-
-        for trade in stock_trades:
-            self._checkAssetClassification(
-                trade.symbol, trade.position_type, trade.closing_date
-            )
+        check_trade_asset_classifications(
+            trades, check_fn=self._checkAssetClassification
+        )
 
     def _reset_calculation_state(self):
         self.yearValues = {}
@@ -660,9 +499,12 @@ class Tasty:
         self.short_stock_trades_by_year = {}
         self.fund_tax_review_years = set()
         self.unsupported_tax_category_symbols_by_year = {}
+        self.reconciliation_report = None
         self._withholding_remaining = {}
         self._withholding_issuer_symbols = {}
         self._asset_classification_checks = set()
+        self._last_currency_flows = []
+        self._last_currency_results = None
 
     def run(self):
         self._reset_calculation_state()
@@ -767,4 +609,11 @@ class Tasty:
 
             ret[key] = values_obj
 
+        self.reconciliation_report = reconcile_pipeline(
+            year_values=ret,
+            trades_by_year=trades_by_year,
+            classifier=self.classifier,
+            currency_flows=self._last_currency_flows,
+            currency_results=self._last_currency_results,
+        )
         return ret

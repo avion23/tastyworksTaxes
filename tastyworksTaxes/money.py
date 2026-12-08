@@ -1,9 +1,13 @@
 import bisect
 import datetime
+from decimal import Decimal
 import math
 from numbers import Real
 
 from currency_converter import CurrencyConverter, RateNotFoundError
+
+
+ZERO = Decimal("0")
 
 
 _converter = CurrencyConverter(
@@ -69,11 +73,26 @@ def _nearest_earlier_rate_date(conversion_date: datetime.date) -> datetime.date:
     return _USD_RATE_DATES[index]
 
 
+def to_decimal(value) -> Decimal:
+    """Convert a finite numeric input to Decimal, rejecting booleans and non-finite values."""
+    if isinstance(value, bool) or not isinstance(value, (Decimal, Real)):
+        raise TypeError("Value must be a finite real number.")
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ValueError("Value must be finite.")
+        return value
+    if isinstance(value, int):
+        return Decimal(value)
+    if not math.isfinite(value):
+        raise ValueError("Value must be finite.")
+    return Decimal(str(value))
+
+
 def _convert_with_available_rate(
-    amount: float, conversion_date: datetime.date
-) -> float:
+    amount: Decimal, conversion_date: datetime.date
+) -> Decimal:
     try:
-        return _converter.convert(amount, 'USD', 'EUR', date=conversion_date)
+        rate = _converter.convert(1, 'USD', 'EUR', date=conversion_date)
     except RateNotFoundError:
         if not (
             min(_USD_RATE_DATES) <= conversion_date <= max(_USD_RATE_DATES)
@@ -81,12 +100,13 @@ def _convert_with_available_rate(
             raise ValueError(_RATE_UNAVAILABLE_MESSAGE) from None
         global _nearest_prior_conversions
         _nearest_prior_conversions += 1
-        return _converter.convert(
-            amount, 'USD', 'EUR', date=_nearest_earlier_rate_date(conversion_date)
+        rate = _converter.convert(
+            1, 'USD', 'EUR', date=_nearest_earlier_rate_date(conversion_date)
         )
+    return amount * Decimal(str(rate))
 
 
-def get_used_rate(date) -> float:
+def get_used_rate(date) -> Decimal:
     """Return the USD→EUR multiplier for an explicit date with an ECB rate.
 
     Strict: only the exact ECB publication date is used. Non-publication days
@@ -94,47 +114,49 @@ def get_used_rate(date) -> float:
     """
     conversion_date = _normalise_conversion_date(date)
     try:
-        return _converter.convert(1, 'USD', 'EUR', date=conversion_date)
+        rate = _converter.convert(1, 'USD', 'EUR', date=conversion_date)
     except RateNotFoundError:
         raise ValueError(_RATE_UNAVAILABLE_MESSAGE) from None
+    return Decimal(str(rate))
 
 
-def convert_usd_to_eur(amount: float, date) -> float:
+def convert_usd_to_eur(amount, date) -> Decimal:
     """Convert a finite real USD amount for an explicit date with an ECB rate.
 
     Within the bundled rate range, non-publication dates (weekends and ECB
     holidays) convert at the nearest earlier available ECB reference rate.
-    Dates outside the bundled rate range fail. Zero amounts return 0.0 before
-    any rate lookup.
+    Dates outside the bundled rate range fail. Zero amounts return Decimal("0")
+    before any rate lookup.
     """
-    if isinstance(amount, bool) or not isinstance(amount, Real):
+    if isinstance(amount, bool) or not isinstance(amount, (Decimal, Real)):
         raise TypeError("USD amount must be a finite real number.")
-    if not math.isfinite(amount):
-        raise ValueError("USD amount must be finite.")
+    try:
+        decimal_amount = to_decimal(amount)
+    except ValueError:
+        raise ValueError("USD amount must be finite.") from None
 
     conversion_date = _normalise_conversion_date(date)
-    if amount == 0:
-        return 0.0
-    return _convert_with_available_rate(amount, conversion_date)
+    if decimal_amount == 0:
+        return ZERO
+    return _convert_with_available_rate(decimal_amount, conversion_date)
 
 
 class Money:
     """replaces eur and usd"""
 
-    def __init__(self, eur=0.0, usd=0.0, row=None, date=''):
-        self.eur = eur
-        self.usd = usd
+    def __init__(self, eur=ZERO, usd=ZERO, row=None, date=''):
         self.row = row if row is not None else {}
         self.date = date
 
-        if self.usd:
-            pass
-        elif 'Amount' in self.row:
-            self.usd = self.row['Amount']
-        if self.eur:
-            pass
-        elif 'AmountEuro' in self.row:
-            self.eur = self.row['AmountEuro']
+        usd_value = usd
+        if not usd_value and 'Amount' in self.row:
+            usd_value = self.row['Amount']
+        eur_value = eur
+        if not eur_value and 'AmountEuro' in self.row:
+            eur_value = self.row['AmountEuro']
+
+        self.usd: Decimal = to_decimal(usd_value)
+        self.eur: Decimal = to_decimal(eur_value)
         if self.date and self.usd:
             self.fromUsdToEur(self.date)
 
@@ -148,17 +170,11 @@ class Money:
 
     def __add__(self, x):
         """overloads + operator for Money class"""
-        m = Money()
-        m.eur = self.eur + x.eur
-        m.usd = self.usd + x.usd
-        return m
+        return Money(eur=self.eur + x.eur, usd=self.usd + x.usd)
 
     def __sub__(self, x):
         """overloads - operator for Money class"""
-        m = Money()
-        m.eur = self.eur - x.eur
-        m.usd = self.usd - x.usd
-        return m
+        return Money(eur=self.eur - x.eur, usd=self.usd - x.usd)
 
     def __neg__(self):
         """Returns a new Money instance with negated eur and usd values."""

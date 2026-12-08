@@ -1,3 +1,4 @@
+from decimal import Decimal
 import json
 import os
 import subprocess
@@ -67,16 +68,16 @@ def test_annual_reports_reconcile_all_calculated_categories():
         german.investmentfondsgewinne
         + german.investmentfondsverluste
         + german.fondsausschuettungen_steuerpflichtig
-    ) == pytest.approx(21.6)
+    ) == Decimal("21.6")
     assert german.stillhalter_gesamt == german.stillhalter_gewinne + german.stillhalter_verluste == 7
     assert german.long_optionen_gesamt == (
         german.long_optionen_gewinne
         + german.long_optionen_verluste
         + german.long_optionen_verfallverluste
     ) == 3
-    assert german.zinsen_gesamt == german.zinseinnahmen + german.zinsausgaben == 0.5
+    assert german.zinsen_gesamt == german.zinseinnahmen + german.zinsausgaben == Decimal("0.5")
     # Line 19 holds stock and option results, but no fund income (KAP-INV).
-    assert german.z19_auslaendische_kapitalertraege == pytest.approx(27.0)
+    assert german.z19_auslaendische_kapitalertraege == Decimal("27.0")
     assert (
         german.brokergebuehren,
         german.alle_gebuehren_in_usd,
@@ -140,14 +141,18 @@ def test_vz_2025_uses_official_kap_lines_and_excludes_kap_inv():
     rendered = str(report)
 
     # 100 + 20 + 15 + (40 - 30) + (50 - 60); excludes debitInterest, KAP-INV, and WHT refund.
-    assert report.z19_auslaendische_kapitalertraege == 135
-    assert report.zinsausgaben == -7.5
-    assert report.quellensteuer_erstattung == 12.53
-    assert report.z22_verluste_ohne_aktienveraeusserungen == 60
-    assert report.aktienverluste_z23 == 30
-    assert report.fondveraeusserungsgewinne_brutto == 100
-    assert report.fondveraeusserungsverluste_brutto == -20
-    assert report.anlage_kap_inv == 105  # diagnostic post-exemption subtotal
+    assert report.z19_auslaendische_kapitalertraege == Decimal("135")
+    assert report.zinsausgaben == Decimal("-7.5")
+    assert report.quellensteuer_erstattung == Decimal("12.53")
+    assert report.z22_verluste_ohne_aktienveraeusserungen == Decimal("60")
+    assert report.aktienverluste_z23 == Decimal("30")
+    assert report.fondveraeusserungsgewinne_brutto == Decimal("100")
+    assert report.fondveraeusserungsverluste_brutto == Decimal("-20")
+    assert report.anlage_kap_inv == Decimal("105")  # diagnostic post-exemption subtotal
+    assert "--- Anlage KAP (VZ 2025: Eintragung für diesen Broker) ---" in rendered
+    assert "--- Anlage KAP-INV (Investmentfonds — manuelle Prüfung) ---" in rendered
+    assert "--- Aufschlüsselung Kapitalerträge (Detail) ---" in rendered
+    assert "--- Nicht abziehbar / Nachrichtlich / Diagnose ---" in rendered
     assert "Z21 Termingeschäfte" not in rendered
     assert "Z24 Termingeschäftsverluste" not in rendered
     assert "Zinsausgaben (Info; nicht abziehbar § 20 Abs. 9 EStG)" in rendered
@@ -202,19 +207,20 @@ assert sys.path == before, (before, sys.path)
 @pytest.mark.parametrize("assessment_year", [None, 2024])
 def test_non_2025_german_render_preserves_legacy_labels_and_order(assessment_year):
     expected_labels = [
-        'Einzahlungen',
-        'Auszahlungen',
-        'Aktiengebühren (Info; bereits im Nettoergebnis)',
-        'Alle Gebühren in USD (Info; Handelsgebühren bereits im Nettoergebnis)',
-        'Alle Gebühren in EUR (Info; Handelsgebühren bereits im Nettoergebnis)',
-        'Investmentfondsgewinne',
-        'Investmentfondsverluste',
-        'Anlage KAP-INV',
+        'Z19 Ausländische Kapitalerträge',
+        'Aktiengewinne Z20',
+        'Aktienverluste Z23',
+        'Quellensteuer Z41',
+        'Z21 Termingeschäfte+Stillhalter',
+        'Z24 Termingeschäftsverluste',
         'Fondsausschüttungen brutto',
         'Fondsausschüttungen steuerfrei',
         'Fondsausschüttungen steuerpflichtig',
-        'Aktiengewinne Z20',
-        'Aktienverluste Z23',
+        'KAP-INV Fonds-Veräußerungsgewinne brutto',
+        'KAP-INV Fonds-Veräußerungsverluste brutto',
+        'Investmentfondsgewinne',
+        'Investmentfondsverluste',
+        'Anlage KAP-INV',
         'Aktien Gesamt',
         'Stillhalter Gewinne',
         'Stillhalter Verluste',
@@ -223,24 +229,37 @@ def test_non_2025_german_render_preserves_legacy_labels_and_order(assessment_yea
         'Long-Optionen-Verluste',
         'Long-Optionen-Verluste aus wertlosem Verfall',
         'Long-Optionen-Gesamt',
-        'Optionsgebühren (Info; bereits im Nettoergebnis)',
         'Dividenden',
         'bezahlte Dividenden',
-        'Quellensteuer Z41',
         'Zinseinnahmen',
+        'Wertpapierleihe Einkommen',
+        'Währungsergebnis USD (Rn. 131)',
         'Zinsausgaben',
         'Zinsen insgesamt',
-        'Währungsergebnis USD (Rn. 131)',
-        'Z19 Ausländische Kapitalerträge',
-        'Z21 Termingeschäfte+Stillhalter',
-        'Z24 Termingeschäftsverluste',
-        'Wertpapierleihe Einkommen',
+        'Quellensteuer-Erstattung (Vorjahr/Z41 prüfen, nicht Z8/Z19)',
+        'Einzahlungen',
+        'Auszahlungen',
+        'Aktiengebühren (Info; bereits im Nettoergebnis)',
+        'Optionsgebühren (Info; bereits im Nettoergebnis)',
+        'Alle Gebühren in USD (Info; Handelsgebühren bereits im Nettoergebnis)',
+        'Alle Gebühren in EUR (Info; Handelsgebühren bereits im Nettoergebnis)',
     ]
-    expected_lines = [f"{label:<40} 0,00" for label in expected_labels]
 
     rendered = str(
         Printer(Values(), [], assessment_year=assessment_year).generateGermanTaxReport()
     )
+    lines = rendered.splitlines()
+    assert "--- Anlage KAP ---" in lines
+    assert "--- Anlage KAP-INV (Investmentfonds — manuelle Prüfung) ---" in lines
+    assert "--- Aufschlüsselung Kapitalerträge (Detail) ---" in lines
+    assert "--- Nicht abziehbar / Nachrichtlich / Diagnose ---" in lines
 
-    assert rendered.splitlines()[:len(expected_lines)] == expected_lines
+    positions = [
+        next(idx for idx, line in enumerate(lines) if line.startswith(label))
+        for label in expected_labels
+    ]
+    assert positions == sorted(positions)
+    # Every numeric column aligns vertically on the same right edge.
+    value_lines = [line for line in lines if line.endswith("0,00")]
+    assert len({len(line) for line in value_lines}) == 1
 

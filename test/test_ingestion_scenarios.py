@@ -1,3 +1,4 @@
+from decimal import Decimal
 import pandas as pd
 import pytest
 
@@ -28,7 +29,7 @@ def test_complete_usd_broker_export_is_normalized_and_retains_identity(tmp_path)
 
     assert history.loc[0, 'Currency'] == 'USD'
     assert history.loc[0, 'Order #'] == 'ORDER-1'
-    assert history.loc[0, 'Fees'] == pytest.approx(1.10)
+    assert history.loc[0, 'Fees'] == Decimal("1.10")
     assert history.loc[0, 'Amount'] == -100
     assert history.loc[0, 'Date/Time'] == pd.Timestamp('2024-01-02 12:00:00')
 
