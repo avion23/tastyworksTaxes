@@ -1,6 +1,7 @@
 from unittest.mock import MagicMock
 
 import pandas as pd
+import pytest
 
 from tastyworksTaxes.asset_classifier import AssetClassifier
 from tastyworksTaxes.tasty import Tasty
@@ -181,3 +182,27 @@ class TestTastyRun:
         assert values.paidDividend.usd == -10
         assert "KAP-INV NOT FILING-READY" in rendered
         assert "Vorabpauschale" in rendered
+
+    def test_open_short_option_at_period_end_taxed_in_opening_year(self):
+        t = Tasty()
+        t.history = history(
+            row(
+                "2025-12-29T15:00:00+01:00", "Trade", "Sell to Open",
+                action="SELL_TO_OPEN", symbol="ANON  260116P00010000",
+                instrument="Equity Option", value="100", quantity="1", price="1",
+                fees="1.25", multiplier="100", root="ANON", underlying="ANON",
+                expiration="01/16/26", strike="10", call_put="P", order="1",
+            )
+        )
+
+        result = t.run()
+        values = result[2025]
+        report = Printer(values, [], assessment_year=2025).generateGermanTaxReport()
+
+        assert values.shortOptionProfits.usd == pytest.approx(98.75)
+        assert values.otherFees.usd == pytest.approx(-1.25)
+        assert values.fee.usd == pytest.approx(-1.25)
+        assert report.stillhalter_gewinne == pytest.approx(values.shortOptionProfits.eur)
+        assert report.z19_auslaendische_kapitalertraege == pytest.approx(
+            values.shortOptionProfits.eur
+        )

@@ -167,6 +167,7 @@ class GermanTaxReport(object):
     fondveraeusserungsverluste_brutto: float = 0
     assessment_year: int | None = None
     fund_tax_review_required: bool = False
+    quellensteuer_erstattung: float = 0
 
     def __str__(self) -> str:
         is_vz_2025 = self.assessment_year == 2025
@@ -209,6 +210,14 @@ class GermanTaxReport(object):
             'Anlage KAP Z19 Ausländische Kapitalerträge'
             if is_vz_2025 else 'Z19 Ausländische Kapitalerträge'
         )
+        debit_interest_label = (
+            'Zinsausgaben (Info; nicht abziehbar § 20 Abs. 9 EStG)'
+            if is_vz_2025 else 'Zinsausgaben'
+        )
+        net_interest_label = (
+            'Diagnose: Zinsen netto (Z19 nutzt nur Zinseinnahmen)'
+            if is_vz_2025 else 'Zinsen insgesamt'
+        )
         fields = [
             ('Einzahlungen', self.einzahlungen),
             ('Auszahlungen', self.auszahlungen),
@@ -236,8 +245,8 @@ class GermanTaxReport(object):
             ('bezahlte Dividenden', self.bezahlte_dividenden),
             ('Quellensteuer Z41', self.quellensteuer_z41),
             ('Zinseinnahmen', self.zinseinnahmen),
-            ('Zinsausgaben', self.zinsausgaben),
-            ('Zinsen insgesamt', self.zinsen_gesamt),
+            (debit_interest_label, self.zinsausgaben),
+            (net_interest_label, self.zinsen_gesamt),
             ('Währungsergebnis USD (Rn. 131)', self.waehrungsergebnis_usd),
             (line_19_label, self.z19_auslaendische_kapitalertraege),
             *([] if is_vz_2025 else [
@@ -249,6 +258,7 @@ class GermanTaxReport(object):
         fields.extend([
             ('KAP-INV Fonds-Veräußerungsgewinne brutto', self.fondveraeusserungsgewinne_brutto),
             ('KAP-INV Fonds-Veräußerungsverluste brutto', self.fondveraeusserungsverluste_brutto),
+            ('Quellensteuer-Erstattung (Vorjahr/Z41 prüfen, nicht Z8/Z19)', self.quellensteuer_erstattung),
         ])
         if is_vz_2025:
             fields.append((
@@ -312,6 +322,7 @@ class Printer(object):
         report.dividenden = self.values.dividend.eur
         report.bezahlte_dividenden = self.values.paidDividend.eur
         report.quellensteuer_z41 = self.values.withholdingTax.eur
+        report.quellensteuer_erstattung = self.values.withholdingTaxRefund.eur
         report.zusatzliche_ordergebuehren = self.values.otherFees.eur
         report.aktiengewinne_z20 = self.values.stockProfits.eur
         report.aktienverluste_z23 = self.values.stockLosses.eur

@@ -119,6 +119,7 @@ def test_vz_2025_uses_official_kap_lines_and_excludes_kap_inv():
     values = Values(
         dividend=Money(eur=100),
         creditInterest=Money(eur=20),
+        debitInterest=Money(eur=-7.5),
         securitiesLendingIncome=Money(eur=15),
         stockProfits=Money(eur=40),
         stockLosses=Money(eur=-30),
@@ -129,6 +130,7 @@ def test_vz_2025_uses_official_kap_lines_and_excludes_kap_inv():
         fundDistributions=Money(eur=80),
         fundDistributionExempt=Money(eur=30),
         fundDistributionTaxable=Money(eur=50),
+        withholdingTaxRefund=Money(eur=12.53),
         z21_termingeschaefsgewinne=Money(eur=50),
         z24_termingeschaefte_verluste=Money(eur=-60),
         fundTaxReviewRequired=True,
@@ -137,8 +139,10 @@ def test_vz_2025_uses_official_kap_lines_and_excludes_kap_inv():
     report = Printer(values, [], assessment_year=2025).generateGermanTaxReport()
     rendered = str(report)
 
-    # 100 + 20 + 15 + (40 - 30) + (50 - 60); no KAP-INV amount.
+    # 100 + 20 + 15 + (40 - 30) + (50 - 60); excludes debitInterest, KAP-INV, and WHT refund.
     assert report.z19_auslaendische_kapitalertraege == 135
+    assert report.zinsausgaben == -7.5
+    assert report.quellensteuer_erstattung == 12.53
     assert report.z22_verluste_ohne_aktienveraeusserungen == 60
     assert report.aktienverluste_z23 == 30
     assert report.fondveraeusserungsgewinne_brutto == 100
@@ -146,6 +150,10 @@ def test_vz_2025_uses_official_kap_lines_and_excludes_kap_inv():
     assert report.anlage_kap_inv == 105  # diagnostic post-exemption subtotal
     assert "Z21 Termingeschäfte" not in rendered
     assert "Z24 Termingeschäftsverluste" not in rendered
+    assert "Zinsausgaben (Info; nicht abziehbar § 20 Abs. 9 EStG)" in rendered
+    assert "Diagnose: Zinsen netto (Z19 nutzt nur Zinseinnahmen)" in rendered
+    assert "Quellensteuer-Erstattung (Vorjahr/Z41 prüfen, nicht Z8/Z19)" in rendered
+    assert "12,53" in rendered
     assert "Diagnose: ehemalige Zeile 21" in rendered
     assert "Diagnose: ehemalige Zeile 24" in rendered
     assert "KAP-INV NOT FILING-READY" in rendered

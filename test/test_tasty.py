@@ -314,9 +314,44 @@ class TestTasty:
             assert getattr(t, name) is value
 
 
-def test_fund_distribution_booked_as_deposit_is_fund_income():
+def test_withholding_refund_booked_as_deposit_is_not_fund_income():
     t = Tasty()
-    row = Transaction.fromString("2025-06-02T20:00:00+0000,Money Movement,Deposit,,PULS,Equity,PGIM ETF TRUST,7.25,0,,0,0.00,,PULS,PULS,,,,123456,USD")
-    t.moneyMovement(row)
-    assert t.year(2025).deposit.usd == 0
-    assert t.year(2025).fundDistributions.usd == pytest.approx(7.25)
+    vgsh = Transaction.fromString(
+        "2025-04-07T23:00:00+0200,Money Movement,Deposit,,VGSH,Equity,"
+        "VANGUARD SCOTTSDALE FUNDS,4.20,0,,0,0.00,,VGSH,VGSH,,,,123456,USD"
+    )
+    puls = Transaction.fromString(
+        "2025-04-07T23:00:00+0200,Money Movement,Deposit,,PULS,Equity,"
+        "PGIM ETF TRUST,7.25,0,,0,0.00,,PULS,PULS,,,,123456,USD"
+    )
+    t.moneyMovement(vgsh)
+    t.moneyMovement(puls)
+    values = t.year(2025)
+    assert values.deposit.usd == 0
+    assert values.fundDistributions.usd == 0
+    assert values.fundDistributionTaxable.usd == 0
+    assert values.fundTaxReviewRequired is True
+    assert values.withholdingTaxRefund.usd == pytest.approx(11.45)
+
+
+def test_withholding_refund_deposit_feeds_usd_cash_fifo():
+    t = Tasty()
+    t.history = pd.DataFrame([
+        Transaction.fromString(
+            "2025-01-10T23:00:00+0100,Money Movement,Credit Interest,,,,"
+            "INTEREST ON CREDIT BALANCE,1.00,0,,0,0.00,,,,,,,1,USD"
+        ),
+        Transaction.fromString(
+            "2025-04-07T23:00:00+0200,Money Movement,Deposit,,VGSH,Equity,"
+            "VANGUARD SCOTTSDALE FUNDS,100.00,0,,0,0.00,,VGSH,VGSH,,,,2,USD"
+        ),
+        Transaction.fromString(
+            "2025-06-02T23:00:00+0200,Money Movement,Withdrawal,,,,"
+            "Wire Out,-100.00,0,,0,0.00,,,,,,,3,USD"
+        ),
+    ])
+    t.processTransactionHistory()
+    values = t.year(2025)
+    assert values.withholdingTaxRefund.usd == pytest.approx(100.00)
+    assert values.fundDistributions.usd == 0
+    assert values.currencyGains.eur != 0 or values.currencyLosses.eur != 0

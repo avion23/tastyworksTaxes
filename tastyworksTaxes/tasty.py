@@ -65,6 +65,18 @@ class Tasty:
             self.yearValues[year] = Values()
         return self.yearValues[year]
 
+    def _record_withholding_refund(self, transaction, money, year_values):
+        pay_date = transaction.loc[Fields.DATE_TIME.value].date()
+        symbol = transaction.getSymbol()
+        self._checkAssetClassification(symbol, PositionType.stock, pay_date)
+        classification = self.classifier.classify_for_tax(
+            symbol, PositionType.stock, pay_date
+        )
+        if self.classifier.get_tax_category(classification) == "KAP-INV":
+            year_values.fundTaxReviewRequired = True
+            self.fund_tax_review_years.add(pay_date.year)
+        year_values.withholdingTaxRefund += money
+
     def _record_cash_dividend(self, transaction, money, year_values):
         pay_date = transaction.loc[Fields.DATE_TIME.value].date()
         symbol = transaction.getSymbol()
@@ -139,10 +151,10 @@ class Tasty:
             case "Deposit":
                 if desc == "INTEREST ON CREDIT BALANCE":
                     year_values.creditInterest += m
-                elif str(t.loc["Symbol"]) not in {"", "nan"}:
-                    # TastyTrade books some fund distributions as a Deposit
-                    # carrying the fund symbol; they are income, not deposits.
-                    self._record_cash_dividend(t, m, year_values)
+                elif str(t.loc["Symbol"]).strip() not in {"", "nan"}:
+                    # Tastytrade books prior-year US NRA withholding-tax refunds
+                    # as a Deposit carrying the security symbol (not new income).
+                    self._record_withholding_refund(t, m, year_values)
                 else:
                     year_values.deposit += m
             case "Credit Interest":
@@ -432,9 +444,6 @@ class Tasty:
             )
 
     def getYearlyTrades(self):
-        if not self.position_manager.closed_trades:
-            return {}
-
         from datetime import datetime
         from collections import defaultdict
         from tastyworksTaxes.position import PositionType
@@ -490,6 +499,42 @@ class Tasty:
             else:
                 year = _parse_year(trade.closing_date)
                 trades_by_year[year].append(trade)
+
+        # Open Stillhalter (written) options at period end remain taxable in the
+        # inflow year under § 20 Abs. 1 Nr. 11 + § 11 Abs. 1 EStG (BFH VIII R 55/13).
+        for lot in self.position_manager.get_all_open_lots():
+            if (
+                lot.is_empty()
+                or lot.quantity >= 0
+                or lot.position_type not in (PositionType.call, PositionType.put)
+            ):
+                continue
+            lot_date_str = lot.date.strftime("%Y-%m-%d %H:%M:%S")
+            expiry_str = (
+                lot.expiry.strftime("%Y-%m-%d")
+                if lot.expiry is not None and not pd.isna(lot.expiry)
+                else None
+            )
+            trades_by_year[lot.date.year].append(
+                TradeResult(
+                    symbol=lot.symbol,
+                    position_type=lot.position_type,
+                    opening_date=lot_date_str,
+                    closing_date=lot_date_str,
+                    quantity=lot.quantity,
+                    profit_usd=lot.amount_usd,
+                    profit_eur=lot.amount_eur,
+                    fees_usd=lot.fees_usd,
+                    fees_eur=lot.fees_eur,
+                    worthless_expiry=False,
+                    strike=lot.strike,
+                    expiry=expiry_str,
+                    opening_profit_usd=lot.amount_usd,
+                    opening_profit_eur=lot.amount_eur,
+                    opening_fees_usd=lot.fees_usd,
+                    opening_fees_eur=lot.fees_eur,
+                )
+            )
 
         return dict(trades_by_year)
 
