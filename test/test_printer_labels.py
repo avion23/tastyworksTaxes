@@ -1,3 +1,6 @@
+from decimal import Decimal
+import re
+
 from tastyworksTaxes.money import Money
 from tastyworksTaxes.printer import Printer
 from tastyworksTaxes.values import Values
@@ -31,9 +34,13 @@ def test_rendered_reports_disclose_fees_and_reconcile_option_details():
         + german_report.long_optionen_verluste
         + german_report.long_optionen_verfallverluste
         == german_report.long_optionen_gesamt
-        == 2.66
+        == Decimal("2.66")
     )
-    assert "Aktiengebühren (Info; bereits im Nettoergebnis) -1,00" in german
-    assert "Optionsgebühren (Info; bereits im Nettoergebnis) -3,00" in german
-    assert german_report.einzahlungen == -0.004
+    assert re.search(
+        r"Aktiengebühren \(Info; bereits im Nettoergebnis\)\s+-1,00", german
+    )
+    assert re.search(
+        r"Optionsgebühren \(Info; bereits im Nettoergebnis\)\s+-3,00", german
+    )
+    assert german_report.einzahlungen == Decimal("-0.004")
     assert "-0,00" not in german

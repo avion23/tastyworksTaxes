@@ -1,4 +1,5 @@
 from datetime import date
+from decimal import Decimal
 from io import StringIO
 import logging
 
@@ -44,9 +45,9 @@ def test_available_weekday_rate_flows_into_the_annual_tax_report():
     tasty.run()
     report = Printer(tasty.yearValues[2021], []).generateGermanTaxReport()
 
-    assert report.zinseinnahmen == pytest.approx(84.47372867038351)
+    assert report.zinseinnahmen == pytest.approx(Decimal("84.47372867038352"))
     assert report.z19_auslaendische_kapitalertraege == pytest.approx(
-        84.47372867038351
+        Decimal("84.47372867038352")
     )
 
 
@@ -179,7 +180,7 @@ def test_invalid_dates_fail_before_converter_access(monkeypatch, conversion_date
 def test_date_like_values_are_normalised_to_explicit_calendar_dates():
     amount = money.convert_usd_to_eur(100, _DateLike(date(2021, 7, 6)))
 
-    assert amount == pytest.approx(84.47372867038351)
+    assert amount == pytest.approx(Decimal("84.47372867038352"))
 
 
 def test_internal_converter_failures_propagate(monkeypatch):

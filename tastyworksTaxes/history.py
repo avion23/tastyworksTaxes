@@ -1,3 +1,4 @@
+from collections import Counter
 import logging
 import math
 import re
@@ -7,6 +8,7 @@ from decimal import Decimal, InvalidOperation
 import pandas as pd
 
 from tastyworksTaxes.money import (
+    ZERO,
     convert_usd_to_eur,
     nearest_prior_conversion_count,
     reset_nearest_prior_conversion_count,
@@ -17,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 
 class History(pd.DataFrame):
+    _metadata = ['overlap_removed']
 
     _NEW_FORMAT_COLUMNS = (
         'Date', 'Type', 'Sub Type', 'Action', 'Symbol', 'Instrument Type',
@@ -43,17 +46,85 @@ class History(pd.DataFrame):
     _BLANK_NUMBERS = {'', '--'}
     _SOURCE_ROW = '_Source Row'
     _ABSOLUTE_DATE_TIME = '_Absolute Date/Time'
+    _CROSS_FILE_KEY_COLUMNS = (
+        _ABSOLUTE_DATE_TIME,
+        'Order #',
+        'Currency',
+        'Transaction Code',
+        'Transaction Subcode',
+        'Symbol',
+        'Underlying Symbol',
+        'Multiplier',
+        'Buy/Sell',
+        'Open/Close',
+        'Quantity',
+        'Expiration Date',
+        'Strike',
+        'Call/Put',
+        'Price',
+        'Fees',
+        'Amount',
+        'Description',
+    )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.overlap_removed = 0
 
     @classmethod
     def fromFile(cls, path, *, duplicates='keep'):
+        return cls.fromFiles([path], duplicates=duplicates)
+
+    @classmethod
+    def fromFiles(cls, paths, *, duplicates='keep'):
         if duplicates not in ('fail', 'keep'):
             raise ValueError(
                 "duplicates must be 'fail' or 'keep', got " f"{duplicates!r}"
             )
+        path_list = list(paths)
+        if not path_list:
+            raise ValueError("At least one input CSV path is required")
         reset_nearest_prior_conversion_count()
+
+        per_file_dfs = [
+            cls._load_single_raw_csv(path, duplicates=duplicates)
+            for path in path_list
+        ]
+        if len(per_file_dfs) == 1:
+            combined = per_file_dfs[0].copy()
+            overlap_removed = 0
+        else:
+            combined, overlap_removed = cls._deduplicate_across_files(per_file_dfs)
+            if overlap_removed:
+                logger.warning(
+                    'Removed %d overlapping duplicate row(s) across %d input files',
+                    overlap_removed,
+                    len(per_file_dfs),
+                )
+
+        df = History(combined)
+        df.overlap_removed = overlap_removed
+        order_key = df['Order #'].fillna('').astype(str)
+        df['_Broker Order Sort'] = order_key
+        df.sort_values(
+            [cls._ABSOLUTE_DATE_TIME, '_Broker Order Sort', cls._SOURCE_ROW],
+            kind='stable',
+            inplace=True,
+        )
+        df.drop(columns=['_Broker Order Sort'], inplace=True)
+        df.reset_index(drop=True, inplace=True)
+        df.addEuroConversion()
+        df._selfTest()
+        fallback_count = nearest_prior_conversion_count()
+        if fallback_count:
+            logger.warning(
+                '%d row(s) converted at the nearest earlier ECB reference rate',
+                fallback_count,
+            )
+        return df
+
+    @classmethod
+    def _load_single_raw_csv(cls, path, *, duplicates='keep') -> pd.DataFrame:
         try:
             df_raw = pd.read_csv(
                 path,
@@ -81,6 +152,21 @@ class History(pd.DataFrame):
                     'if this file merges overlapping exports, rerun with --duplicates fail',
                     int(identical_rows.sum()),
                 )
+                type_col = (
+                    'Type'
+                    if 'Type' in df_raw.columns
+                    else ('Transaction Code' if 'Transaction Code' in df_raw.columns else None)
+                )
+                if type_col is not None:
+                    non_trade_identical = identical_rows & (
+                        df_raw[type_col].astype(str).str.strip() != 'Trade'
+                    )
+                    if non_trade_identical.any():
+                        logger.warning(
+                            'Loaded %d byte-identical non-trade row(s); verify no '
+                            'unintended duplicate money movements or corporate actions',
+                            int(non_trade_identical.sum()),
+                        )
             else:
                 rows = [int(index) + 2 for index in df_raw.index[identical_rows]]
                 raise ValueError(
@@ -90,25 +176,47 @@ class History(pd.DataFrame):
                     "these rows and remove only confirmed duplicates before accounting"
                 )
 
-        df = History(cls._load_supported_schema(df_raw))
-        order_key = df['Order #'].fillna('').astype(str)
-        df['_Broker Order Sort'] = order_key
-        df.sort_values(
-            [cls._ABSOLUTE_DATE_TIME, '_Broker Order Sort', cls._SOURCE_ROW],
-            kind='stable',
-            inplace=True,
-        )
-        df.drop(columns=['_Broker Order Sort'], inplace=True)
-        df.reset_index(drop=True, inplace=True)
-        df.addEuroConversion()
-        df._selfTest()
-        fallback_count = nearest_prior_conversion_count()
-        if fallback_count:
-            logger.warning(
-                '%d row(s) converted at the nearest earlier ECB reference rate',
-                fallback_count,
-            )
-        return df
+        return cls._load_supported_schema(df_raw)
+
+    @staticmethod
+    def _cross_file_row_key(row) -> tuple:
+        parts = []
+        for col in History._CROSS_FILE_KEY_COLUMNS:
+            val = row.get(col)
+            if val is None or pd.isna(val):
+                parts.append(None)
+            elif isinstance(val, pd.Timestamp):
+                parts.append(val.isoformat())
+            elif isinstance(val, Decimal):
+                parts.append(val)
+            else:
+                parts.append(str(val))
+        return tuple(parts)
+
+    @classmethod
+    def _deduplicate_across_files(
+        cls, per_file_dfs: list[pd.DataFrame]
+    ) -> tuple[pd.DataFrame, int]:
+        kept_counts: Counter = Counter()
+        kept_frames: list[pd.DataFrame] = []
+        overlap_removed = 0
+        for file_df in per_file_dfs:
+            file_counts: Counter = Counter()
+            keep_mask: list[bool] = []
+            for idx in range(len(file_df)):
+                key = cls._cross_file_row_key(file_df.iloc[idx])
+                file_counts[key] += 1
+                if file_counts[key] > kept_counts[key]:
+                    kept_counts[key] = file_counts[key]
+                    keep_mask.append(True)
+                else:
+                    overlap_removed += 1
+                    keep_mask.append(False)
+            if any(keep_mask):
+                kept_frames.append(file_df.loc[keep_mask])
+        combined = pd.concat(kept_frames, ignore_index=True)
+        combined[cls._SOURCE_ROW] = range(len(combined))
+        return combined, overlap_removed
 
     @staticmethod
     def _load_supported_schema(df: pd.DataFrame) -> pd.DataFrame:
@@ -149,8 +257,8 @@ class History(pd.DataFrame):
         column_name: str,
         *,
         allow_blank: bool = False,
-        blank_value: float = 0.0,
-    ) -> float:
+        blank_value: Decimal = ZERO,
+    ) -> Decimal:
         text = '' if pd.isna(value) else str(value).strip()
         if text in History._BLANK_NUMBERS:
             if allow_blank:
@@ -173,13 +281,16 @@ class History(pd.DataFrame):
             raise ValueError(
                 f"Non-finite numeric value in CSV column '{column_name}': {value!r}"
             )
-        converted = float(parsed)
+        try:
+            converted = float(parsed)
+        except OverflowError:
+            converted = float('inf')
         if not math.isfinite(converted):
             raise ValueError(
                 f"Numeric value overflows finite float range in CSV column "
                 f"'{column_name}': {value!r}"
             )
-        return converted
+        return parsed
 
     @staticmethod
     def _numeric_column(
@@ -187,7 +298,7 @@ class History(pd.DataFrame):
         column_name: str,
         *,
         allow_blank: bool = False,
-        blank_value: float = 0.0,
+        blank_value: Decimal = ZERO,
     ) -> pd.Series:
         return series.apply(
             lambda value: History._parse_numeric_value(
@@ -196,7 +307,7 @@ class History(pd.DataFrame):
                 allow_blank=allow_blank,
                 blank_value=blank_value,
             )
-        )
+        ).astype(object)
 
     @staticmethod
     def _normalize_iso_offset(text: str) -> str:
@@ -339,7 +450,7 @@ class History(pd.DataFrame):
                 internal_df[column], column, allow_blank=True
             )
         internal_df['Multiplier'] = History._numeric_column(
-            internal_df['Multiplier'], 'Multiplier', allow_blank=True, blank_value=100
+            internal_df['Multiplier'], 'Multiplier', allow_blank=True, blank_value=Decimal("100")
         )
         option_metadata = (
             has_option_type | expiration_provided | (internal_df['Strike'] != 0)
@@ -427,7 +538,7 @@ class History(pd.DataFrame):
         )
         internal_df['Underlying Symbol'] = underlying.apply(parse_symbol)
         internal_df['Multiplier'] = History._numeric_column(
-            source_df['Multiplier'], 'Multiplier', allow_blank=True, blank_value=0
+            source_df['Multiplier'], 'Multiplier', allow_blank=True, blank_value=ZERO
         )
 
         def extract_buy_sell(row):
@@ -495,7 +606,7 @@ class History(pd.DataFrame):
         average_price = History._numeric_column(
             source_df['Average Price'], 'Average Price', allow_blank=True
         )
-        internal_df['Price'] = average_price.where(~option, average_price / 100)
+        internal_df['Price'] = average_price.where(~option, average_price / Decimal("100"))
 
         commissions = History._numeric_column(
             source_df['Commissions'], 'Commissions', allow_blank=True

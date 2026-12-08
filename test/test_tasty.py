@@ -1,3 +1,4 @@
+from decimal import Decimal
 import pytest
 import pandas as pd
 
@@ -9,64 +10,64 @@ class TestTasty:
         t = Tasty()
         debit_interest_transaction = Transaction.fromString("2022-03-15T23:00:00+0000,Money Movement,Withdrawal,,,,FROM 02/16 THRU 03/15 @ 6    %,-12.40,0,,0,0.00,,,,,,,123456,USD")
         t.moneyMovement(debit_interest_transaction)
-        assert t.year(2022).debitInterest.eur == -11.281957965608225
-        assert t.year(2022).debitInterest.usd == -12.40
+        assert t.year(2022).debitInterest.eur == pytest.approx(Decimal("-11.281957965608225"), abs=Decimal("1e-10"))
+        assert t.year(2022).debitInterest.usd == Decimal("-12.40")
 
     def test_money_movement_deposit_transfer(self):
         t = Tasty()
         deposit_transfer_transaction = Transaction.fromString("2022-06-14T23:00:00+0000,Money Movement,Transfer,,,,Wire Funds Received,2500.0,0,,0,0.00,,,,,,,123456,USD")
         t.moneyMovement(deposit_transfer_transaction)
-        assert t.year(2022).transfer.eur == 2391.8867202449296
-        assert t.year(2022).transfer.usd == 2500.0
+        assert t.year(2022).transfer.eur == pytest.approx(Decimal("2391.8867202449296"), abs=Decimal("1e-10"))
+        assert t.year(2022).transfer.usd == Decimal("2500.0")
 
     def test_money_movement_balance_adjustment(self):
         t = Tasty()
         balance_adjustment_transaction = Transaction.fromString("2018-03-26T15:09:00+0000,Money Movement,Balance Adjustment,,,,Regulatory fee correction,-0.07,0,,0,0.00,,,,,,,123456,USD")
         t.moneyMovement(balance_adjustment_transaction)
-        assert t.year(2018).balanceAdjustment.eur == -0.05640157924421884
-        assert t.year(2018).balanceAdjustment.usd == -0.07
+        assert t.year(2018).balanceAdjustment.eur == pytest.approx(Decimal("-0.05640157924421884"), abs=Decimal("1e-10"))
+        assert t.year(2018).balanceAdjustment.usd == Decimal("-0.07")
 
     def test_money_movement_fee(self):
         t = Tasty()
         fee_transaction = Transaction.fromString("2019-09-10T22:00:00+0000,Money Movement,Fee,,HJKL,Equity,HJKL CORPORATION,-27.50,0,,0,0.00,,HJKL,HJKL,,,,123456,USD")
         t.moneyMovement(fee_transaction)
-        assert t.year(2019).fee.eur == -24.90942028985507
-        assert t.year(2019).fee.usd == -27.50
+        assert t.year(2019).fee.eur == pytest.approx(Decimal("-24.90942028985507"), abs=Decimal("1e-10"))
+        assert t.year(2019).fee.usd == Decimal("-27.50")
 
     def test_money_movement_credit_interest(self):
         t = Tasty()
         credit_interest_transaction = Transaction.fromString("2023-01-31T23:00:00+0000,Money Movement,Credit Interest,,,,INTEREST ON CREDIT BALANCE,0.045,0,,0,0.000,,,,,,,123456,USD")
         t.moneyMovement(credit_interest_transaction)
-        assert t.year(2023).creditInterest.eur == pytest.approx(0.04153973968429798)
-        assert t.year(2023).creditInterest.usd == 0.045
+        assert t.year(2023).creditInterest.eur == pytest.approx(Decimal("0.04153973968429798"), abs=Decimal("1e-10"))
+        assert t.year(2023).creditInterest.usd == Decimal("0.045")
 
     def test_money_movement_credit_interest_via_deposit(self):
         t = Tasty()
         deposit_transaction = Transaction.fromString("2023-04-28T23:00:00+0000,Money Movement,Deposit,,,,INTEREST ON CREDIT BALANCE,0.015,0,,0,0.000,,,,,,,123456,USD")
         t.moneyMovement(deposit_transaction)
-        assert t.year(2023).creditInterest.eur == pytest.approx(0.013659958109461795)
-        assert t.year(2023).creditInterest.usd == 0.015
+        assert t.year(2023).creditInterest.eur == pytest.approx(Decimal("0.013659958109461795"), abs=Decimal("1e-10"))
+        assert t.year(2023).creditInterest.usd == Decimal("0.015")
 
     def test_money_movement_general_deposit(self):
         t = Tasty()
         deposit_transaction = Transaction.fromString("2024-03-07T20:03:00+0000,Money Movement,Deposit,,,,DEPOSIT,1000.00,0,,0,0.00,,,,,,,123456,USD")
         t.moneyMovement(deposit_transaction)
-        assert t.year(2024).deposit.eur == pytest.approx(917.8522257916476)
-        assert t.year(2024).deposit.usd == 1000.0
+        assert t.year(2024).deposit.eur == pytest.approx(Decimal("917.8522257916476"), abs=Decimal("1e-10"))
+        assert t.year(2024).deposit.usd == Decimal("1000.0")
 
     def test_money_movement_debit_interest_merged2(self):
         t = Tasty()
         debit_interest_transaction = Transaction.fromString("2022-03-15T23:00:00+0000,Money Movement,Debit Interest,,,,FROM 02/16 THRU 03/15 @ 6    %,-1.25,0,,0,0.00,,,,,,,123456,USD")
         t.moneyMovement(debit_interest_transaction)
-        assert t.year(2022).debitInterest.eur == pytest.approx(-1.1372941497588938)
-        assert t.year(2022).debitInterest.usd == -1.25
+        assert t.year(2022).debitInterest.eur == pytest.approx(Decimal("-1.1372941497588938"), abs=Decimal("1e-10"))
+        assert t.year(2022).debitInterest.usd == Decimal("-1.25")
 
     def test_money_movement_dividend(self):
         t = Tasty()
         dividend_transaction = Transaction.fromString("2023-09-20T23:00:00+0000,Money Movement,Dividend,,TUVW,Equity,TUVW HOLDINGS CORPORATION,-4.0,0,,0,0.00,,TUVW,TUVW,,,,123456,USD")
         t.moneyMovement(dividend_transaction)
-        assert t.year(2023).paidDividend.eur == pytest.approx(-3.7376191366099794)
-        assert t.year(2023).paidDividend.usd == -4.0
+        assert t.year(2023).paidDividend.eur == pytest.approx(Decimal("-3.7376191366099794"), abs=Decimal("1e-10"))
+        assert t.year(2023).paidDividend.usd == Decimal("-4.0")
         assert t.year(2023).dividend.usd == 0
 
     def test_dividend_withholding_is_not_netted_from_income(self):
@@ -83,11 +84,11 @@ class TestTasty:
 
         t.processTransactionHistory()
 
-        assert t.year(2025).fundDistributions.usd == 397.70
+        assert t.year(2025).fundDistributions.usd == Decimal("397.70")
         assert t.year(2025).fundDistributionExempt.usd == 0
-        assert t.year(2025).fundDistributionTaxable.usd == 397.70
+        assert t.year(2025).fundDistributionTaxable.usd == Decimal("397.70")
         assert t.year(2025).dividend.usd == 0
-        assert t.year(2025).withholdingTax.usd == 59.66
+        assert t.year(2025).withholdingTax.usd == Decimal("59.66")
         assert t.year(2025).paidDividend.usd == 0
 
     def test_fund_and_stock_dividends_are_separated(self):
@@ -174,15 +175,15 @@ class TestTasty:
         t = Tasty()
         deposit_withdrawal_transaction = Transaction.fromString("2022-06-14T23:00:00+0000,Money Movement,Withdrawal,,,,Wire Funds Received,5125.0,0,,0,0.00,,,,,,,123456,USD")
         t.moneyMovement(deposit_withdrawal_transaction)
-        assert t.year(2022).deposit.eur == pytest.approx(4903.367776502106)
-        assert t.year(2022).deposit.usd == 5125.0
+        assert t.year(2022).deposit.eur == pytest.approx(Decimal("4903.367776502106"), abs=Decimal("1e-10"))
+        assert t.year(2022).deposit.usd == Decimal("5125.0")
 
     def test_money_movement_securities_lending_income(self):
         t = Tasty()
         lending_income_transaction = Transaction.fromString("2024-05-21T23:00:00+0000,Money Movement,Fully Paid Stock Lending Income,,,,LENDING REBATE INCOME,0.35,0,,0,0.00,,,,,,,123456,USD")
         t.moneyMovement(lending_income_transaction)
-        assert t.year(2024).securitiesLendingIncome.eur == pytest.approx(0.3221649484536082, abs=1e-5)
-        assert t.year(2024).securitiesLendingIncome.usd == 0.35
+        assert t.year(2024).securitiesLendingIncome.eur == pytest.approx(Decimal("0.3221649484536082"), abs=Decimal("1e-5"))
+        assert t.year(2024).securitiesLendingIncome.usd == Decimal("0.35")
 
     def test_symbol_change_close_is_processed_before_same_time_open(self):
         old_open = Transaction.fromString(
@@ -331,7 +332,7 @@ def test_withholding_refund_booked_as_deposit_is_not_fund_income():
     assert values.fundDistributions.usd == 0
     assert values.fundDistributionTaxable.usd == 0
     assert values.fundTaxReviewRequired is True
-    assert values.withholdingTaxRefund.usd == pytest.approx(11.45)
+    assert values.withholdingTaxRefund.usd == Decimal("11.45")
 
 
 def test_withholding_refund_deposit_feeds_usd_cash_fifo():
@@ -355,14 +356,14 @@ def test_withholding_refund_deposit_feeds_usd_cash_fifo():
     ])
     t.processTransactionHistory()
     values = t.year(2025)
-    r_jan = convert_usd_to_eur(1.0, date(2025, 1, 10))
-    r_apr = convert_usd_to_eur(1.0, date(2025, 4, 7))
-    r_jun = convert_usd_to_eur(1.0, date(2025, 6, 2))
-    expected_loss = 1.0 * (r_jun - r_jan) + 99.0 * (r_jun - r_apr)
-    assert values.withholdingTaxRefund.usd == pytest.approx(100.00)
+    r_jan = convert_usd_to_eur(Decimal("1"), date(2025, 1, 10))
+    r_apr = convert_usd_to_eur(Decimal("1"), date(2025, 4, 7))
+    r_jun = convert_usd_to_eur(Decimal("1"), date(2025, 6, 2))
+    expected_loss = Decimal("1") * (r_jun - r_jan) + Decimal("99") * (r_jun - r_apr)
+    assert values.withholdingTaxRefund.usd == Decimal("100.00")
     assert values.fundDistributions.usd == 0
     assert values.currencyLosses.eur == pytest.approx(expected_loss)
-    assert values.currencyLosses.eur < -1.0
+    assert values.currencyLosses.eur < Decimal("-1.0")
 
 
 def test_negative_symbol_deposit_is_rejected():
@@ -393,5 +394,5 @@ def test_symbolless_deposit_matching_withholding_issuer_is_refund():
     ])
     t.processTransactionHistory()
     assert t.year(2026).deposit.usd == 0
-    assert t.year(2026).withholdingTaxRefund.usd == pytest.approx(18.22)
+    assert t.year(2026).withholdingTaxRefund.usd == Decimal("18.22")
     assert t.year(2026).fundTaxReviewRequired is True

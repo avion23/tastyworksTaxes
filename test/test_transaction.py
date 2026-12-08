@@ -1,3 +1,4 @@
+from decimal import Decimal
 import sys
 import os
 import re
@@ -20,9 +21,9 @@ class TestTransaction:
     
     @pytest.mark.parametrize("transaction_str,expected_attrs", [
         ("2023-04-21T19:31:00+0000,Trade,Sell to Open,SELL_TO_OPEN,WXYZ  230421P00012500,Equity Option,Sold 1 WXYZ 04/21/23 Put 12.50 @ 0.60,60,1,60.0,-1.00,0.12,100,WXYZ,WXYZ,4/21/23,12.5,PUT,123456,USD",
-         {"Symbol": "WXYZ", "Strike": 12.5, "Call/Put": "P", "Price": 0.60, "Amount": 60.0}),
+         {"Symbol": "WXYZ", "Strike": Decimal("12.5"), "Call/Put": "P", "Price": Decimal("0.60"), "Amount": Decimal("60.0")}),
         ("2023-02-14T20:38:00+0000,Trade,Buy to Open,BUY_TO_OPEN,QRST,Equity,Bought 200 QRST @ 9.75,-1950,200,9.75,-1.00,0.16,,QRST,QRST,,,,123456,USD",
-         {"Symbol": "QRST", "Price": 9.75, "Amount": -1950.0, "Fees": 1.16}),
+         {"Symbol": "QRST", "Price": Decimal("9.75"), "Amount": Decimal("-1950.0"), "Fees": Decimal("1.16")}),
     ])
     def test_transaction_from_string(self, transaction_str, expected_attrs):
         """Test creation of Transaction from a string"""
@@ -159,7 +160,7 @@ class TestTransaction:
         assert value.eur == 20
         
         fees = t.getFees()
-        assert fees.usd == 2.27
+        assert fees.usd == Decimal("2.27")
         assert isinstance(fees, Money)
         
         t.setFees(Money(usd=45, eur=20))
@@ -197,6 +198,6 @@ class TestTransaction:
         assert merger.getSymbol() == "GHIJ"
 def test_fractional_quantity_is_preserved():
     transaction = Transaction.fromString("2024-01-02T09:00:00+0000,Trade,Buy to Open,BUY_TO_OPEN,FRAC,Equity,Bought fractional FRAC,-5,0.5,10,-1,0,,FRAC,FRAC,,,,1,USD")
-    assert transaction.getQuantity() == 0.5
-    transaction.setQuantity(-1.9)
-    assert transaction.getQuantity() == -1.9
+    assert transaction.getQuantity() == Decimal("0.5")
+    transaction.setQuantity(Decimal("-1.9"))
+    assert transaction.getQuantity() == Decimal("-1.9")

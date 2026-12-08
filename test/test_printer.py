@@ -1,5 +1,6 @@
 
 
+from decimal import Decimal
 import os
 import sys
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
@@ -16,9 +17,12 @@ def test_german_number_formatting_is_locale_independent():
 
 def test_german_tax_report_uses_german_number_format():
     rendered = str(GermanTaxReport(einzahlungen=1234.5, auszahlungen=-12.5))
+    lines = rendered.splitlines()
+    einzahlungen_line = next(line for line in lines if line.startswith("Einzahlungen"))
+    auszahlungen_line = next(line for line in lines if line.startswith("Auszahlungen"))
 
-    assert rendered.splitlines()[0].split() == ["Einzahlungen", "1.234,50"]
-    assert rendered.splitlines()[1].split() == ["Auszahlungen", "-12,50"]
+    assert einzahlungen_line.split() == ["Einzahlungen", "1.234,50"]
+    assert auszahlungen_line.split() == ["Auszahlungen", "-12,50"]
     assert "1,234.50" not in rendered
 
 
@@ -31,9 +35,9 @@ def test_tax_reports_use_existing_long_option_fields():
 
     german_report = printer.generateGermanTaxReport()
 
-    assert german_report.long_optionen_gewinne == 20.0
-    assert german_report.long_optionen_verluste == -5.0
-    assert german_report.long_optionen_gesamt == 2.66
+    assert german_report.long_optionen_gewinne == Decimal("20.0")
+    assert german_report.long_optionen_verluste == Decimal("-5.0")
+    assert german_report.long_optionen_gesamt == Decimal("2.66")
 
 
 def test_tax_reports_keep_gross_dividends_and_withholding_separate():

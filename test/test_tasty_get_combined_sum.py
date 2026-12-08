@@ -1,3 +1,4 @@
+from decimal import Decimal
 import pytest
 
 from tastyworksTaxes.tasty import Tasty
@@ -75,8 +76,8 @@ class TestTastyFinancialCalculations:
         ]
 
     @pytest.mark.parametrize("method_name,expected_usd,expected_eur", [
-        ("calculate_combined_sum", -2458.15, -2003.41),
-        ("calculate_option_sum", 2546.65, 2072.01)
+        ("calculate_combined_sum", Decimal("-2458.15"), Decimal("-2003.41")),
+        ("calculate_option_sum", Decimal("2546.65"), Decimal("2072.01"))
     ])
     def test_money_calculations_with_sample_df(self, method_name, expected_usd, expected_eur, sample_trades):
         function_map = {
@@ -96,8 +97,8 @@ class TestTastyFinancialCalculations:
         losses = calculate_stock_losses(sample_trades, t.classifier)
         total_stock = profits + losses
         
-        assert total_stock.usd == -5004.8
-        assert round(total_stock.eur, 2) == -4075.42
+        assert total_stock.usd == Decimal("-5004.8")
+        assert round(total_stock.eur, 2) == Decimal("-4075.42")
         
     def test_getCombinedSum_minimal_data(self):
         trades = [
@@ -132,8 +133,8 @@ class TestTastyFinancialCalculations:
         ]
         
         result = calculate_combined_sum(trades)
-        assert result.usd == -1218.0
-        assert result.eur == -995.7
+        assert result.usd == Decimal("-1218.0")
+        assert result.eur == Decimal("-995.7")
         
     def test_getLongOptionsProfits(self):
         trades = [
@@ -168,8 +169,8 @@ class TestTastyFinancialCalculations:
         ]
         
         result = calculate_long_option_profits(trades)
-        assert result.usd == 2977.0
-        assert round(result.eur, 2) == 2422.59
+        assert result.usd == Decimal("2977.0")
+        assert round(result.eur, 2) == Decimal("2422.59")
         
     def test_getLongOptionLosses(self):
         trades = [
@@ -218,8 +219,8 @@ class TestTastyFinancialCalculations:
         ]
         
         result = calculate_long_option_losses(trades)
-        assert result.usd == -193.0
-        assert round(result.eur, 2) == -157.05
+        assert result.usd == Decimal("-193.0")
+        assert round(result.eur, 2) == Decimal("-157.05")
         
     def test_getLongOptionTotalLosses(self):
         trades = [
@@ -254,8 +255,8 @@ class TestTastyFinancialCalculations:
         ]
         
         result = calculate_long_option_total_losses(trades)
-        assert result.usd == -702.0
-        assert round(result.eur, 2) == -571.20
+        assert result.usd == Decimal("-702.0")
+        assert round(result.eur, 2) == Decimal("-571.20")
         
     def test_getShortOptionProfits(self):
         trades = [
@@ -290,8 +291,8 @@ class TestTastyFinancialCalculations:
         ]
         
         result = calculate_short_option_profits(trades)
-        assert result.usd == 145.0
-        assert round(result.eur, 2) == 118.05
+        assert result.usd == Decimal("145.0")
+        assert round(result.eur, 2) == Decimal("118.05")
         
     def test_getShortOptionLosses(self):
         trades = [
@@ -326,8 +327,8 @@ class TestTastyFinancialCalculations:
         ]
         
         result = calculate_short_option_losses(trades)
-        assert result.usd == -55.0
-        assert round(result.eur, 2) == -44.75
+        assert result.usd == Decimal("-55.0")
+        assert round(result.eur, 2) == Decimal("-44.75")
         
     def test_getOptionDifferential(self):
         trades = [
@@ -362,8 +363,8 @@ class TestTastyFinancialCalculations:
         ]
         
         result = calculate_option_differential(trades)
-        assert result.usd == 100.0
-        assert round(result.eur, 2) == 81.45
+        assert result.usd == Decimal("100.0")
+        assert round(result.eur, 2) == Decimal("81.45")
         
     def test_getStockLoss(self):
         trades = [
@@ -398,12 +399,12 @@ class TestTastyFinancialCalculations:
         ]
         
         result = calculate_stock_losses(trades, Tasty().classifier)
-        assert result.usd == -200.0
-        assert round(result.eur, 2) == -162.85
+        assert result.usd == Decimal("-200.0")
+        assert round(result.eur, 2) == Decimal("-162.85")
         
     @pytest.mark.parametrize("fee_method,expected_usd,expected_eur", [
-        ("getStockFees", 2.60, 2.12),
-        ("getOtherFees", 4.0, 3.25)
+        ("getStockFees", Decimal("2.60"), Decimal("2.12")),
+        ("getOtherFees", Decimal("4.0"), Decimal("3.25"))
     ])
     def test_fee_calculations(self, fee_method, expected_usd, expected_eur):
         trades = [
@@ -509,8 +510,8 @@ class TestTastyFinancialCalculations:
         
         total_profits = calculate_stock_profits(trades, t.classifier)
         
-        assert total_profits.usd == 350.0
-        assert round(total_profits.eur, 2) == 284.90
+        assert total_profits.usd == Decimal("350.0")
+        assert round(total_profits.eur, 2) == Decimal("284.90")
         
     def test_getFeesSum(self):
         trades = [
@@ -559,5 +560,5 @@ class TestTastyFinancialCalculations:
         ]
         
         result = calculate_fees_sum(trades)
-        assert result.usd == 5.25
-        assert round(result.eur, 2) == 4.27
+        assert result.usd == Decimal("5.25")
+        assert round(result.eur, 2) == Decimal("4.27")

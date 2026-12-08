@@ -1,4 +1,6 @@
 
+from decimal import Decimal
+
 from tastyworksTaxes.tasty import Tasty
 from tastyworksTaxes.transaction import Transaction
 
@@ -61,7 +63,7 @@ class TestTastyReceiveDeliver:
         lots = t.position_manager.get_all_open_lots()
         assert len(lots) == 1
         assert lots[0].symbol == "TECL"
-        assert lots[0].strike == 131.96
+        assert lots[0].strike == Decimal("131.96")
         assert lots[0].quantity == -1
         assert lots[0].amount_usd == 275
         assert t.position_manager.closed_trades == []
@@ -84,7 +86,7 @@ class TestTastyReceiveDeliver:
         lots = t.position_manager.get_all_open_lots()
         assert len(lots) == 1
         assert lots[0].quantity == -0.5
-        assert lots[0].strike == 131.96
+        assert lots[0].strike == Decimal("131.96")
         assert lots[0].amount_usd == 137.5
         assert lots[0].fees_usd == 1
         assert t.position_manager.closed_trades == []

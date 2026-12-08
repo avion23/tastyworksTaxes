@@ -1,5 +1,6 @@
+from decimal import Decimal
 from typing import List
-from tastyworksTaxes.money import Money
+from tastyworksTaxes.money import Money, ZERO, to_decimal
 from tastyworksTaxes.position import PositionType
 from tastyworksTaxes.fifo_processor import TradeResult
 from datetime import date, datetime
@@ -8,16 +9,16 @@ def sum_money_from_trades(trades: List[TradeResult]) -> Money:
     if not trades:
         return Money()
     return Money(
-        usd=sum(t.profit_usd - t.fees_usd for t in trades),
-        eur=sum(t.profit_eur - t.fees_eur for t in trades)
+        usd=sum((to_decimal(t.profit_usd) - to_decimal(t.fees_usd) for t in trades), ZERO),
+        eur=sum((to_decimal(t.profit_eur) - to_decimal(t.fees_eur) for t in trades), ZERO),
     )
 
 def sum_fees_from_trades(trades: List[TradeResult]) -> Money:
     if not trades:
         return Money()
     return Money(
-        usd=sum(t.fees_usd for t in trades),
-        eur=sum(t.fees_eur for t in trades)
+        usd=sum((to_decimal(t.fees_usd) for t in trades), ZERO),
+        eur=sum((to_decimal(t.fees_eur) for t in trades), ZERO),
     )
 
 def get_option_trades(trades: List[TradeResult]) -> List[TradeResult]:
@@ -36,8 +37,8 @@ def get_profitable_trades(trades: List[TradeResult]) -> List[TradeResult]:
 def get_loss_trades(trades: List[TradeResult]) -> List[TradeResult]:
     return [t for t in trades if _net_profit_eur(t) < 0]
 
-def _net_profit_eur(trade: TradeResult) -> float:
-    return trade.profit_eur - trade.fees_eur
+def _net_profit_eur(trade: TradeResult) -> Decimal:
+    return to_decimal(trade.profit_eur) - to_decimal(trade.fees_eur)
 
 def _trade_date(trade: TradeResult) -> date:
     value = trade.closing_date
@@ -156,20 +157,22 @@ def calculate_stock_losses(trades: List[TradeResult], classifier) -> Money:
 
 
 def _calculate_fund_result(trades, classifier, profitable: bool, taxable: bool) -> Money:
-    total_usd = 0.0
-    total_eur = 0.0
+    total_usd = ZERO
+    total_eur = ZERO
     for trade in get_stock_trades(trades):
         if (_net_profit_eur(trade) > 0) != profitable or _net_profit_eur(trade) == 0:
             continue
         if not _is_fund(trade, classifier):
             continue
-        taxable_portion = 1.0
+        taxable_portion = Decimal("1")
         if taxable:
-            taxable_portion -= classifier.get_exemption_percentage_for(
-                trade.symbol, trade.position_type, _trade_date(trade)
-            ) / 100.0
-        total_usd += (trade.profit_usd - trade.fees_usd) * taxable_portion
-        total_eur += (trade.profit_eur - trade.fees_eur) * taxable_portion
+            taxable_portion -= Decimal(
+                classifier.get_exemption_percentage_for(
+                    trade.symbol, trade.position_type, _trade_date(trade)
+                )
+            ) / Decimal("100")
+        total_usd += (to_decimal(trade.profit_usd) - to_decimal(trade.fees_usd)) * taxable_portion
+        total_eur += (to_decimal(trade.profit_eur) - to_decimal(trade.fees_eur)) * taxable_portion
     return Money(usd=total_usd, eur=total_eur)
 
 

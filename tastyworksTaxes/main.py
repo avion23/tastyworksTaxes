@@ -5,9 +5,10 @@ from dataclasses import asdict, fields
 
 import pandas as pd
 
+from tastyworksTaxes.engine.reconciliation import ReconciliationReport
 from tastyworksTaxes.fifo_processor import TradeResult
-from tastyworksTaxes.tasty import Tasty
 from tastyworksTaxes.printer import Printer
+from tastyworksTaxes.tasty import Tasty
 
 
 logger = logging.getLogger(__name__)
@@ -16,36 +17,93 @@ logger = logging.getLogger(__name__)
 def init_argparse() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "input", help="Input file path to the tastyworks csv export", type=pathlib.Path)
-    parser.add_argument("-w", "--write-closed-trades", help="optional output path for the closed trades csv",
-                        type=pathlib.Path, required=False)
+        "input",
+        nargs="+",
+        help="Input file path(s) to the tastyworks csv export",
+        type=pathlib.Path,
+    )
     parser.add_argument(
-        "--duplicates", choices=['fail', 'keep'], default='keep',
+        "-w",
+        "--write-closed-trades",
+        help="optional output path for the closed trades csv",
+        type=pathlib.Path,
+        required=False,
+    )
+    parser.add_argument(
+        "--duplicates",
+        choices=["fail", "keep"],
+        default="keep",
         help=(
-            "how to treat byte-identical rows (default: keep). 'keep' loads every "
-            "identical row as a separate fill: tastytrade exports partial fills of "
-            "one order as identical rows. 'fail' rejects such files, for merged "
-            "exports whose windows may overlap"
+            "how to treat byte-identical rows within a single file (default: keep). "
+            "'keep' loads every identical row as a separate fill: tastytrade exports "
+            "partial fills of one order as identical rows. 'fail' rejects such files."
         ),
+    )
+    parser.add_argument(
+        "--year",
+        type=int,
+        action="append",
+        default=None,
+        help="Filter report output to specific assessment year(s) (repeatable)",
+    )
+    parser.add_argument(
+        "--fx-mode",
+        choices=["include", "exclude"],
+        default="include",
+        help=(
+            "Whether realized USD currency gains/losses (BMF Rn. 131) are included "
+            "in Anlage KAP Z19/Z22 (default: include)"
+        ),
+    )
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="Enable verbose debug logging",
     )
     return parser
 
 
 def main() -> None:
-    logging.basicConfig(format="%(message)s", level=logging.INFO)
     parser = init_argparse()
     args = parser.parse_args()
-    if not args.input.is_file():
-        parser.error(f"input file does not exist or is not a file: {args.input}")
+    logging.basicConfig(
+        format="%(message)s",
+        level=logging.DEBUG if args.verbose else logging.WARNING,
+    )
+
+    for input_path in args.input:
+        if not input_path.is_file():
+            parser.error(f"input file does not exist or is not a file: {input_path}")
+
     if args.write_closed_trades:
         output = args.write_closed_trades
-        if output.resolve() == args.input.resolve():
+        input_resolved = {p.resolve() for p in args.input}
+        if output.resolve() in input_resolved:
             parser.error("closed-trades output must not overwrite the input CSV")
         if not output.parent.is_dir():
-            parser.error(f"output directory does not exist or is not a directory: {output.parent}")
-    t = Tasty(path=args.input, duplicates=args.duplicates)
+            parser.error(
+                f"output directory does not exist or is not a directory: {output.parent}"
+            )
+
+    tasty_input = args.input[0] if len(args.input) == 1 else args.input
+    t = Tasty(path=tasty_input, duplicates=args.duplicates)
     t.run()
-    for year in sorted(t.yearValues):
+
+    available_years = sorted(t.yearValues)
+    if args.year:
+        missing_years = [y for y in args.year if y not in t.yearValues]
+        if missing_years:
+            parser.error(
+                f"requested year(s) {missing_years} not found in transaction history; "
+                f"available years: {available_years}"
+            )
+        years_to_print = sorted(set(args.year))
+    else:
+        years_to_print = available_years
+
+    include_fx = args.fx_mode == "include"
+    for year in years_to_print:
         values = t.yearValues[year]
         print(f"Values for year {year} in Euro:")
         unverified_symbols = t.unverified_asset_symbols_by_year.get(year, set())
@@ -87,15 +145,30 @@ def main() -> None:
             values=values,
             closed_trades=t.position_manager.closed_trades,
             assessment_year=year,
+            include_fx=include_fx,
         )
         print(p.generateGermanTaxReport())
+
+    reconciliation = getattr(t, "reconciliation_report", None)
+    if isinstance(reconciliation, ReconciliationReport):
+        status = "PASS" if reconciliation.passed else "FAIL"
+        print(
+            f"Plausibilitäts- & Abstimmungsprüfung: {status} "
+            f"(max. Abweichung {reconciliation.max_eur_diff:.6f} EUR / {reconciliation.max_usd_diff:.6f} USD)"
+        )
+        print(
+            f"  Geprüfte Invarianten ({reconciliation.checks_run}): "
+            + "; ".join(reconciliation.details)
+        )
+
     if args.write_closed_trades:
         logging.info("Writing closed trades")
         closed_trades = t.position_manager.closed_trades
         trades_data = [asdict(trade) for trade in closed_trades]
         columns = [field.name for field in fields(TradeResult)]
         pd.DataFrame(trades_data, columns=columns).to_csv(
-            args.write_closed_trades, index=False)
+            args.write_closed_trades, index=False
+        )
     logging.info("Done")
 
 

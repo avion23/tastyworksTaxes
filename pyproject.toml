@@ -40,6 +40,9 @@ Issues = "https://github.com/avion23/tastyworksTaxes/issues"
 [project.scripts]
 tastyworks-taxes = "tastyworksTaxes.main:main"
 
+[tool.setuptools.packages.find]
+include = ["tastyworksTaxes*"]
+
 [tool.setuptools.package-data]
 tastyworksTaxes = ["corporate_actions.csv", "asset_registry.csv"]
 

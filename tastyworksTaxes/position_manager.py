@@ -38,11 +38,11 @@ Implementation:
 """
 
 import logging
-import math
 import re
 from collections import defaultdict, deque
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 import csv
 from importlib.resources import files
 from tastyworksTaxes.position_lot import PositionLot
@@ -55,7 +55,9 @@ from tastyworksTaxes.constants import (
 )
 from tastyworksTaxes.fifo_processor import FifoProcessor
 from tastyworksTaxes.position import PositionType
-from tastyworksTaxes.money import Money
+from tastyworksTaxes.money import Money, ZERO, to_decimal
+
+_QTY_EPSILON = Decimal("1e-6")
 
 logger = logging.getLogger(__name__)
 OPTION_SETTLEMENT_FIELD = "_Option Settlement"
@@ -68,7 +70,7 @@ class InstrumentKey:
 
     symbol: str
     position_type: PositionType
-    strike: float | None = None
+    strike: Decimal | None = None
     expiry: datetime | None = None
     call_put: str | None = None
 
@@ -80,11 +82,11 @@ class PendingExercise:
     date_iso: str
     symbol: str
     direction: str
-    remaining_shares: float
-    per_share_amount_usd: float
-    per_share_amount_eur: float
-    per_share_fees_usd: float
-    per_share_fees_eur: float
+    remaining_shares: Decimal
+    per_share_amount_usd: Decimal
+    per_share_amount_eur: Decimal
+    per_share_fees_usd: Decimal
+    per_share_fees_eur: Decimal
 
 
 class PositionManager:
@@ -134,8 +136,8 @@ class PositionManager:
                     raise ValueError
                 if not symbol or not source:
                     raise ValueError
-                ratio = float(row["ratio"])
-                if not math.isfinite(ratio) or ratio <= 0:
+                ratio = Decimal(row["ratio"].strip())
+                if not ratio.is_finite() or ratio <= 0:
                     raise ValueError
                 event = event_date, symbol
                 if event in configured_events:
@@ -149,7 +151,7 @@ class PositionManager:
                         "source": source,
                     }
                 )
-        except (csv.Error, KeyError, TypeError, ValueError) as exc:
+        except (csv.Error, InvalidOperation, KeyError, TypeError, ValueError) as exc:
             raise ValueError(
                 "Corporate actions configuration is invalid"
             ) from None
@@ -180,7 +182,7 @@ class PositionManager:
 
     def _get_reverse_split_ratio_from_config(
         self, symbol: str, date: datetime
-    ) -> float | None:
+    ) -> Decimal | None:
         """
         Look up reverse split ratio from config file.
 
@@ -199,8 +201,18 @@ class PositionManager:
         for split in reverse_splits:
             if split.get("symbol") == symbol and split.get("date") == date_str:
                 ratio = split.get("ratio")
-                logger.info("Using configured corporate action")
-                return float(ratio)
+                logger.debug("Using configured corporate action")
+                try:
+                    resolved = to_decimal(ratio)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(
+                        "Invalid split ratio; ratio must be finite and greater than zero"
+                    ) from None
+                if resolved <= 0:
+                    raise ValueError(
+                        "Invalid split ratio; ratio must be finite and greater than zero"
+                    )
+                return resolved
 
         return None
 
@@ -242,8 +254,14 @@ class PositionManager:
                 raise ValueError(
                     "Corporate action requires an explicit Open/Close operation"
                 )
-            quantity = abs(float(transaction.getQuantity()))
-            if not math.isfinite(quantity) or quantity <= 1e-6:
+            try:
+                quantity = abs(to_decimal(transaction.getQuantity()))
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    "Corporate action requires a finite nonzero quantity; "
+                    "zero-quantity basis or cash rows cannot be allocated safely"
+                ) from exc
+            if quantity <= _QTY_EPSILON:
                 raise ValueError(
                     "Corporate action requires a finite nonzero quantity; "
                     "zero-quantity basis or cash rows cannot be allocated safely"
@@ -266,8 +284,14 @@ class PositionManager:
             TransactionSubcode.STOCK_MERGER.value,
             TransactionSubcode.SPECIAL_DIVIDEND.value,
         }:
-            quantity = abs(float(transaction.getQuantity()))
-            if not math.isfinite(quantity) or quantity <= 1e-6:
+            try:
+                quantity = abs(to_decimal(transaction.getQuantity()))
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    "Corporate action requires a finite nonzero quantity; "
+                    "zero-quantity basis or cash rows cannot be allocated safely"
+                ) from exc
+            if quantity <= _QTY_EPSILON:
                 raise ValueError(
                     "Corporate action requires a finite nonzero quantity; "
                     "zero-quantity basis or cash rows cannot be allocated safely"
@@ -319,9 +343,10 @@ class PositionManager:
         if position_type == PositionType.stock:
             return event, event_time, position_type
 
-        quantity = abs(float(transaction.getQuantity()))
-        if not math.isfinite(quantity):
-            raise ValueError("Corporate action quantity must be finite")
+        try:
+            quantity = abs(to_decimal(transaction.getQuantity()))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Corporate action quantity must be finite") from exc
         return (
             event,
             event_time,
@@ -332,7 +357,7 @@ class PositionManager:
         )
 
     def _open_position(self, transaction):
-        logger.info("Opened position")
+        logger.debug("Opened position")
 
         lot = PositionLot(
             symbol=transaction.getSymbol(),
@@ -375,7 +400,7 @@ class PositionManager:
                 lot.amount_eur += adjustment.eur
                 lot.fees_usd += exercise_fees.usd
                 lot.fees_eur += exercise_fees.eur
-                logger.info("Applied option exercise adjustment")
+                logger.debug("Applied option exercise adjustment")
 
         key = self._get_key_from_transaction(transaction)
         self.open_lots[key].append(lot)
@@ -398,8 +423,8 @@ class PositionManager:
             )
 
         key = self._get_key_from_transaction(transaction)
-        total_old_quantity = sum(abs(lot.quantity) for lot in old_lots)
-        new_quantity = transaction.getQuantity()
+        total_old_quantity = sum((abs(lot.quantity) for lot in old_lots), ZERO)
+        new_quantity = to_decimal(transaction.getQuantity())
         for old_lot in old_lots:
             quantity = abs(new_quantity) * abs(old_lot.quantity) / total_old_quantity
             lot = PositionLot(
@@ -442,12 +467,12 @@ class PositionManager:
         quantity_to_move = abs(transaction.getQuantity())
         closing_quantity = transaction.getQuantity()
         candidates = [lot for lot in matching_lots if lot.can_close_with(closing_quantity)]
-        if sum(abs(lot.quantity) for lot in candidates) + 1e-6 < quantity_to_move:
+        if sum((abs(lot.quantity) for lot in candidates), ZERO) + _QTY_EPSILON < quantity_to_move:
             raise ValueError("Corporate action close exceeds available position")
 
         pending, remaining = [], deque()
         for lot in matching_lots:
-            if quantity_to_move > 1e-6 and lot.can_close_with(closing_quantity):
+            if quantity_to_move > _QTY_EPSILON and lot.can_close_with(closing_quantity):
                 quantity = lot.get_closable_quantity(quantity_to_move)
                 new_lot, values = lot.consume(quantity)
                 pending.append(PositionLot(
@@ -506,7 +531,7 @@ class PositionManager:
             return lot.can_close_with(closing_quantity)
 
         candidates = [lot for lot in matching_lots if can_consume(lot)]
-        if sum(abs(lot.quantity) for lot in candidates) + 1e-6 < quantity_to_close:
+        if sum((abs(lot.quantity) for lot in candidates), ZERO) + _QTY_EPSILON < quantity_to_close:
             if subcode == TransactionSubcode.ASSIGNMENT.value:
                 raise ValueError("ASSIGNMENT REQUIRES SUFFICIENT SHORT OPTION LOTS")
             if subcode == TransactionSubcode.EXERCISE.value:
@@ -518,18 +543,13 @@ class PositionManager:
             multiplier_value = transaction.get(Fields.MULTIPLIER.value, 100)
             delivered_value = transaction.get(ACTUAL_DELIVERED_SHARES_FIELD)
             try:
-                multiplier = abs(float(multiplier_value))
-                delivered_shares = abs(float(delivered_value))
+                multiplier = abs(to_decimal(multiplier_value))
+                delivered_shares = abs(to_decimal(delivered_value))
             except (TypeError, ValueError) as exc:
                 raise ValueError(
                     "Exercise requires valid multiplier and matched delivered shares"
                 ) from None
-            if (
-                not math.isfinite(multiplier)
-                or multiplier <= 0
-                or not math.isfinite(delivered_shares)
-                or delivered_shares <= 0
-            ):
+            if multiplier <= 0 or delivered_shares <= 0:
                 raise ValueError(
                     "Exercise requires valid multiplier and matched delivered shares"
                 )
@@ -571,7 +591,7 @@ class PositionManager:
         remaining_lots = deque()
         while matching_lots:
             lot_to_process = matching_lots.popleft()
-            if quantity_to_close <= 1e-6 or not can_consume(lot_to_process):
+            if quantity_to_close <= _QTY_EPSILON or not can_consume(lot_to_process):
                 remaining_lots.append(lot_to_process)
                 continue
 
@@ -622,18 +642,18 @@ class PositionManager:
                     per_share_fees_eur=option_fees.eur / shares,
                 ))
                 trade_result.settled_by_exercise = True
-                trade_result.profit_usd = 0.0
-                trade_result.profit_eur = 0.0
-                trade_result.fees_usd = 0.0
-                trade_result.fees_eur = 0.0
-                trade_result.opening_fees_usd = 0.0
-                trade_result.opening_fees_eur = 0.0
-                trade_result.closing_fees_usd = 0.0
-                trade_result.closing_fees_eur = 0.0
-                logger.info("Recorded option exercise adjustment")
+                trade_result.profit_usd = ZERO
+                trade_result.profit_eur = ZERO
+                trade_result.fees_usd = ZERO
+                trade_result.fees_eur = ZERO
+                trade_result.opening_fees_usd = ZERO
+                trade_result.opening_fees_eur = ZERO
+                trade_result.closing_fees_usd = ZERO
+                trade_result.closing_fees_eur = ZERO
+                logger.debug("Recorded option exercise adjustment")
             self.closed_trades.append(trade_result)
 
-            logger.info("Closed position")
+            logger.debug("Closed position")
             logger.debug("Consumed position lot")
 
             if not new_lot.is_empty():
@@ -647,32 +667,32 @@ class PositionManager:
             del self.open_lots[key]
 
         if pending_adjustment.usd or pending_adjustment.eur:
-            logger.info("Applied option exercise adjustment")
+            logger.debug("Applied option exercise adjustment")
 
     def _consume_pending_exercise(
         self,
         date_iso: str,
         symbol: str,
         direction: str,
-        stock_shares: float,
+        stock_shares: Decimal,
     ) -> tuple[Money, Money]:
         """Consume matching signed cash and fees by share quantity in FIFO order."""
         exercise_key = (date_iso, symbol, direction)
         pending = self._pending_exercises.get(exercise_key)
         adjustment = Money()
         fees = Money()
-        shares_left = abs(stock_shares)
+        shares_left = abs(to_decimal(stock_shares))
         if not pending:
             return adjustment, fees
 
-        available = sum(entry.remaining_shares for entry in pending)
-        if available + 1e-6 < shares_left:
+        available = sum((entry.remaining_shares for entry in pending), ZERO)
+        if available + _QTY_EPSILON < shares_left:
             raise ValueError(
                 "PARTIAL EXERCISE ADJUSTMENT: stock delivery exceeds the matching "
                 "exercised-option quantity"
             )
 
-        while pending and shares_left > 1e-6:
+        while pending and shares_left > _QTY_EPSILON:
             entry = pending[0]
             consumed_shares = min(entry.remaining_shares, shares_left)
             adjustment.usd += consumed_shares * entry.per_share_amount_usd
@@ -681,7 +701,7 @@ class PositionManager:
             fees.eur += consumed_shares * entry.per_share_fees_eur
             entry.remaining_shares -= consumed_shares
             shares_left -= consumed_shares
-            if entry.remaining_shares <= 1e-6:
+            if entry.remaining_shares <= _QTY_EPSILON:
                 pending.popleft()
         if not pending:
             del self._pending_exercises[exercise_key]
@@ -719,8 +739,8 @@ class PositionManager:
             open_close = transaction.get(Fields.OPEN_CLOSE.value, "")
             expected_call_put = "C" if resolved_type == PositionType.call else "P"
             try:
-                strike = float(transaction.getStrike())
-                valid_strike = math.isfinite(strike) and strike > 0
+                strike = to_decimal(transaction.getStrike())
+                valid_strike = strike > 0
             except (KeyError, TypeError, ValueError):
                 valid_strike = False
             try:
@@ -769,7 +789,7 @@ class PositionManager:
             for match in re.finditer(pattern, description, re.IGNORECASE):
                 num1, num2 = int(match.group(1)), int(match.group(2))
                 if num2:
-                    parsed_ratios.append(num1 / num2)
+                    parsed_ratios.append(Decimal(num1) / Decimal(num2))
 
         # Use only an explicit, internally consistent ratio. In particular, do
         # not silently invert "8 for 1 reverse split" into 1:8; that wording is
@@ -787,12 +807,12 @@ class PositionManager:
 
         if ratio is not None:
             try:
-                ratio = float(ratio)
+                ratio = to_decimal(ratio)
             except (TypeError, ValueError) as exc:
                 raise ValueError(
                     "Invalid split ratio; ratio must be finite and greater than zero"
                 ) from None
-            if not math.isfinite(ratio) or ratio <= 0:
+            if ratio <= 0:
                 raise ValueError(
                     "Invalid split ratio; ratio must be finite and greater than zero"
                 )
@@ -807,13 +827,11 @@ class PositionManager:
                 lot for key in affected_keys for lot in self.open_lots[key]
             ]
             for side, quantity in (
-                ("long", sum(lot.quantity for lot in affected_lots if lot.quantity > 0)),
-                ("short", sum(lot.quantity for lot in affected_lots if lot.quantity < 0)),
+                ("long", sum((lot.quantity for lot in affected_lots if lot.quantity > 0), ZERO)),
+                ("short", sum((lot.quantity for lot in affected_lots if lot.quantity < 0), ZERO)),
             ):
                 target = quantity * ratio
-                if quantity and not math.isclose(
-                    target, round(target), rel_tol=0, abs_tol=1e-6
-                ):
+                if quantity and abs(target - Decimal(round(target))) > _QTY_EPSILON:
                     raise ValueError(
                         "REVERSE SPLIT FRACTIONAL RESIDUAL UNKNOWN: cash-in-lieu "
                         "basis and proceeds are not available"

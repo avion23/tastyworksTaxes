@@ -53,7 +53,7 @@ class Values(object):
     def __str__(self):
         """Pretty-print every annual value without double-encoding JSON."""
         values = {
-            name: {"eur": value.eur, "usd": value.usd}
+            name: {"eur": float(value.eur), "usd": float(value.usd)}
             if isinstance(value, Money) else value
             for name, value in vars(self).items()
         }

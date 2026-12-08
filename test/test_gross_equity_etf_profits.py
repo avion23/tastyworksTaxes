@@ -1,3 +1,4 @@
+from decimal import Decimal
 import pytest
 
 from tastyworksTaxes.asset_classifier import AssetClassifier
@@ -91,7 +92,7 @@ def test_fees_determine_result_sign_and_are_exempted(classifier):
     trades = [trade("SCHG", 1, fees=2)]
 
     assert calculate_fund_profits(trades, classifier).eur == 0
-    assert calculate_fund_losses(trades, classifier).eur == pytest.approx(-0.7)
+    assert calculate_fund_losses(trades, classifier).eur == Decimal("-0.7")
 
 
 def test_unverified_aor_falls_back_without_partial_exemption(classifier):
@@ -108,7 +109,7 @@ def test_unverified_aor_falls_back_without_partial_exemption(classifier):
 
 @pytest.mark.parametrize(
     ("symbol", "taxable_portion"),
-    [("SYNM", 0.85), ("SYND", 0.40), ("SYNF", 0.20)],
+    [("SYNM", Decimal("0.85")), ("SYND", Decimal("0.40")), ("SYNF", Decimal("0.20"))],
 )
 def test_verified_generic_fund_exemptions_route_gain_and_loss_only_to_fund_totals(
     synthetic_verified_fund_classifier, symbol, taxable_portion
@@ -120,10 +121,10 @@ def test_verified_generic_fund_exemptions_route_gain_and_loss_only_to_fund_total
     assert calculate_fund_gross_profits(trades, classifier).usd == 120
     assert calculate_fund_gross_losses(trades, classifier).eur == -80
     assert calculate_fund_gross_losses(trades, classifier).usd == -96
-    assert calculate_fund_profits(trades, classifier).eur == pytest.approx(100 * taxable_portion)
-    assert calculate_fund_profits(trades, classifier).usd == pytest.approx(120 * taxable_portion)
-    assert calculate_fund_losses(trades, classifier).eur == pytest.approx(-80 * taxable_portion)
-    assert calculate_fund_losses(trades, classifier).usd == pytest.approx(-96 * taxable_portion)
+    assert calculate_fund_profits(trades, classifier).eur == 100 * taxable_portion
+    assert calculate_fund_profits(trades, classifier).usd == 120 * taxable_portion
+    assert calculate_fund_losses(trades, classifier).eur == -80 * taxable_portion
+    assert calculate_fund_losses(trades, classifier).usd == -96 * taxable_portion
     assert calculate_stock_profits(trades, classifier).eur == 0
     assert calculate_stock_profits(trades, classifier).usd == 0
     assert calculate_stock_losses(trades, classifier).eur == 0
@@ -138,8 +139,8 @@ def test_verified_generic_fund_exemption_applies_to_result_after_fees(
 
     assert calculate_fund_gross_profits(trades, classifier).eur == 8
     assert calculate_fund_gross_profits(trades, classifier).usd == 10
-    assert calculate_fund_profits(trades, classifier).eur == pytest.approx(3.2)
-    assert calculate_fund_profits(trades, classifier).usd == pytest.approx(4.0)
+    assert calculate_fund_profits(trades, classifier).eur == Decimal("3.2")
+    assert calculate_fund_profits(trades, classifier).usd == Decimal("4.0")
     assert calculate_stock_profits(trades, classifier).eur == 0
 
 
