@@ -6,12 +6,13 @@
 TastyTrade/Tastyworks transaction exports in the context of German private
 investment taxation. It:
 
-1. extracts transactions from a CSV export;
-2. normalizes the supported broker schema and sorts transactions by time;
-3. converts USD amounts and fees to EUR;
+1. loads transactions from one or more CSV exports (deduplicating overlaps across files);
+2. normalizes the supported schema and sorts transactions chronologically;
+3. converts USD amounts and fees to EUR using exact `Decimal` arithmetic;
 4. applies FIFO lot accounting, configured corporate actions, and reviewed
    asset classifications; and
-5. prints annual German tax-report categories and can export closed trades.
+5. prints annual German tax-report categories, runs internal reconciliation checks,
+   and can export closed trades.
 
 ## Validation status and disclaimer
 
@@ -62,44 +63,56 @@ environment or application installer instead of overriding its protection.
 ## Obtain a supported export
 
 Export **Transactions** history from the TastyTrade activity page, not Orders
-or Activity data. Broker exports can have a row limit, so use non-overlapping
-date ranges when one file is not enough.
+or Activity data. If broker row limits require splitting history across
+multiple exports, pass all CSV files directly to the CLI (see
+[Multi-file exports and deduplication](#multi-file-exports-and-deduplication)).
 
-The parser does not select a schema by a claimed column count. The TastyTrade
-broker export header must exactly match the ordered 20-column schema:
+The TastyTrade export header must match the ordered 20-column schema:
 
 - `Date`, `Type`, `Sub Type`, `Action`, `Symbol`, `Instrument Type`,
   `Description`, `Value`, `Quantity`, `Average Price`, `Commissions`, `Fees`,
   `Multiplier`, `Root Symbol`, `Underlying Symbol`, `Expiration Date`,
   `Strike Price`, `Call or Put`, `Order #`, `Currency`
 
-The current 21-column variant with `Total` between `Order #` and `Currency` is
-accepted as well; the `Total` column is ignored. Nothing in the broker format
-is optional: a file with only a subset of these columns (for example just
-`Date`, `Type`, `Sub Type`, `Value`, `Description`) is rejected, and `Date`
-must be ISO 8601 with a timezone offset. Other broker layouts are rejected. A
-normalized 14-column internal schema is also accepted for programmatic
-workflows, but that is not a promise of compatibility with an old broker
-export; only the internal schema fills defaults for absent fields (`Underlying
-Symbol` falls back to `Symbol`, `Multiplier` defaults to `100`, `Order #` to
-empty, and `Currency` to `USD`).
+The 21-column variant with `Total` between `Order #` and `Currency` is also
+accepted; `Total` is ignored. All listed columns are required, `Date` must be
+ISO 8601 with a timezone offset, and `Currency` must be `USD`.
+
+For programmatic workflows, a normalized 14-column internal schema is also
+accepted (`Date/Time`, `Transaction Code`, `Transaction Subcode`, `Symbol`,
+`Buy/Sell`, `Open/Close`, `Quantity`, `Expiration Date`, `Strike`, `Call/Put`,
+`Price`, `Fees`, `Amount`, `Description`), filling defaults for absent optional
+fields (`Underlying Symbol` falls back to `Symbol`, `Multiplier` defaults to
+`100`, `Order #` to empty, and `Currency` to `USD`).
 
 ## Run the batch pipeline
 
 ```bash
-tastyworks-taxes [--write-closed-trades <output-file.csv>] <transactions.csv>
+tastyworks-taxes [-w <output-file.csv>] [--duplicates {fail,keep}] [--year YYYY] [--fx-mode {include,exclude}] [-v] <transactions.csv>...
 ```
 
 For example:
 
 ```bash
-tastyworks-taxes --write-closed-trades closed-trades.csv transactions.csv
+tastyworks-taxes --year 2025 --write-closed-trades closed-trades.csv transactions.csv
 ```
 
-The input must be a file. The output directory must already exist, and the
-closed-trades output cannot overwrite the input. Annual reports go to standard
-output; diagnostics go to standard error.
+Options:
 
+- `-w`, `--write-closed-trades <output-file.csv>`: write closed trades to CSV
+  (the output directory must exist and cannot overwrite any input file).
+- `--duplicates {fail,keep}`: how to treat byte-identical rows within a single
+  file (default: `keep`).
+- `--year YYYY`: filter report output to specific assessment year(s);
+  repeatable (default: print all years present in the transaction history).
+- `--fx-mode {include,exclude}`: whether realized USD currency gains/losses
+  (BMF Rn. 131) are included in `Anlage KAP` lines 19 and 22 (default:
+  `include`).
+- `-v`, `--verbose`: enable debug logging to standard error (default level is
+  `WARNING`).
+
+Each input must be an existing file. Annual reports and the reconciliation
+summary go to standard output; warnings and diagnostics go to standard error.
 The module entry point is equivalent:
 
 ```bash
@@ -110,33 +123,35 @@ python -m tastyworksTaxes.main transactions.csv
 
 Tastytrade exports partial fills of one order as byte-identical rows with the
 same `Order #`. They are real fills: removing them breaks position balances
-("Position close exceeds available position"). The loader therefore keeps every
-identical row by default and logs how many it loaded.
+("Position close exceeds available position"). The loader therefore keeps
+identical rows within a single file by default (`--duplicates keep`) and logs a
+warning with the count loaded (plus a separate warning if any identical
+intra-file rows are non-trade rows).
 
-If a file was assembled by concatenating export windows that may overlap, a
-real fill can appear twice. For such a file, `--duplicates fail` rejects any
-identical rows so you can review them:
+If a single file was assembled manually from overlapping exports, pass
+`--duplicates fail` to reject any intra-file identical rows for manual review:
 
 ```bash
 tastyworks-taxes --duplicates fail transactions.csv
 ```
 
-## Merge non-overlapping exports
+## Multi-file exports and deduplication
 
-Export windows that do not overlap can simply be concatenated. The loader
-sorts transactions from oldest to newest:
+Pass multiple export files directly to the CLI instead of merging CSVs manually:
 
-```python
-import pandas as pd
-
-frames = [pd.read_csv(path) for path in ("file1.csv", "file2.csv", "file3.csv")]
-merged = pd.concat(frames, ignore_index=True)
-merged = merged.sort_values("Date", ascending=True)
-merged.to_csv("transactions.csv", index=False)
+```bash
+tastyworks-taxes 2023.csv 2024.csv 2025.csv
 ```
 
-Do not call `drop_duplicates()`: it deletes real partial fills. If windows
-overlap, cut the overlap by date range before concatenating.
+Each file is normalized individually (preserving intra-file partial fills), and
+overlaps across files are deduplicated by multiset occurrence count using the
+absolute UTC timestamp, `Order #`, `Currency`, transaction type/subcode,
+symbol/underlying/option fields, quantity, price, fees, amount, and
+description. This removes duplicate rows across overlapping exports even when
+files mix 20- and 21-column headers or different timezone offsets, while keeping
+legitimate split fills that occur multiple times within the same file. Combined
+rows are sorted chronologically by UTC timestamp (tie-broken by `Order #` and
+source row order).
 
 ## Configuration data
 
@@ -167,10 +182,9 @@ for both securities transactions and cash flows recorded as `Money Movement`
 (deposits, withdrawals, dividends, interest, fees). Dates outside the bundled
 rate range fail with an explicit error that asks to update the bundled ECB
 reference-rate data; `get_used_rate` remains strict and only accepts exact ECB
-publication dates. A zero amount returns `0.00` EUR without any rate lookup.
-The current 21-column export with the `Total` column between `Order #` and
-`Currency` is accepted in addition to the 20-column export; the `Total` column
-is ignored. Byte-identical rows are kept as separate fills; see below.
+publication dates. A zero amount returns `Decimal("0")` without any rate
+lookup. Internal calculations retain exact `Decimal` precision; only rendered
+report lines round half-up to two decimal places.
 
 ## Currency results of the USD cash balance
 
@@ -183,15 +197,44 @@ every outflow (purchase, fee, withdrawal) disposes of the earliest acquired USD
 first, whether or not it is converted into euro. The balance counts as acquired
 on the day of the first interest credit; earlier movements yield no result.
 Outflows beyond the held USD are margin debt and yield no result; their total is
-logged. The net result is printed as `Währungsergebnis USD (Rn. 131)` and is
-included in line 19, with losses repeated in line 22 for VZ 2025. Losses are
-general capital losses, not restricted to the stock-loss pot.
+logged. Losses are general capital losses, not restricted to the stock-loss pot.
 
-Treating a securities purchase from the balance as a disposal of USD is the
+By default (`--fx-mode include`), `Währungsergebnis USD (Rn. 131)` is included
+in `Anlage KAP` line 19 (with USD currency losses repeated in line 22 for VZ
+2025), and `Info: Z19 ohne Währungsergebnis` is printed alongside it. Treating a
+securities purchase from the balance as a disposal of USD is the
 administration's reading and is contested (FG Rheinland-Pfalz, 08.10.2025,
-4 V 1436/25). If you file a different position, subtract the printed line and
-disclose the deviation. Run the full account history: a partial export does
-not know the USD held at its start.
+4 V 1436/25). Pass `--fx-mode exclude` to omit Rn. 131 currency results from
+lines 19 and 22 while keeping the computed figure in the detail section
+(labelled `nicht in Z19/Z22 enthalten`), and disclose any deviation in your filing. Always
+run the full account history (passing multiple export files if needed): a
+partial export does not know the USD held at its start.
+
+## VZ 2025 report mapping and reconciliation
+
+For assessment year `2025` (`--year 2025`), `Anlage KAP` maps covered foreign
+capital income to line 19 (including open `Stillhalter` option premiums in the
+inflow year under § 20 Abs. 1 Nr. 11 and § 11 Abs. 1 EStG, and excluding
+non-deductible `Zinsausgaben` under § 20 Abs. 9 EStG and `KAP-INV` fund items),
+repeats non-stock losses as positive amounts in line 22, and repeats stock
+disposal losses positively in line 23. Prior-year US withholding-tax refunds
+booked as `Deposit` rows (identified by symbol or matching dividend-issuer
+description) are reported separately on `Quellensteuer-Erstattung` and excluded
+from line 19. Non-2025 assessment years retain legacy labels and emit a
+`NOT FILING-READY` warning because their form line mapping is not validated.
+
+Every pipeline run ends with `reconcile_pipeline`
+(`tastyworksTaxes/engine/reconciliation.py`), which fails closed
+(`ReconciliationError`) if any internal invariant drifts beyond `1e-6`, and
+prints `Plausibilitäts- & Abstimmungsprüfung: PASS` with max EUR/USD discrepancy
+for three checks:
+
+- `Jahresergebnisse (Closed Trades <-> Values)`: annual EUR category sums
+  match closed trades.
+- `USD-Kassenfluss (Flows <-> Ending Lots - Debt)`: net USD cash flows equal
+  ending USD lots minus ending margin debt.
+- `Gebührenabgleich (Trade Fees <-> stockFees + otherFees)`: annual closed-trade
+  fees in USD and EUR match `stockFees + otherFees`.
 
 ## Standalone Vorabpauschale utility
 
@@ -219,14 +262,11 @@ does not account for holdings or distributions outside the supplied values.
   explicit Open/Close operation, and valid option fields.
 - Vorabpauschale remains outside the batch report.
 
-## Verification approach
+## Verification
 
-The repository uses requirement tests for pure calculation rules and scenario
-tests for complete workflows. CI builds a wheel, installs that wheel with the
-`test` extra, verifies both packaged CSV resources and the console command, and
-runs the copied test suite outside the source checkout. CI rejects unexpected
-skipped scenarios. This checks the installed artifact rather than only imports
-from the repository directory.
+CI builds a wheel on Python 3.10, 3.11, and 3.12, installs it with the `test`
+extra, verifies both packaged CSV resources and `tastyworks-taxes --help`, and
+runs `pytest` against the installed wheel with no skipped tests allowed.
 
 ## License
 
