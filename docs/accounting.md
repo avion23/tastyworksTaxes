@@ -1,7 +1,5 @@
 # Accounting, Tax Rules, and Reconciliation
 
-This document describes the German tax-law mapping, FX conversion, lot accounting, bundled configuration files, and internal reconciliation checks implemented in `tastyworksTaxes`.
-
 ## VZ 2025 `Anlage KAP` mapping
 
 For assessment year `2025` (`--year 2025`), `Anlage KAP` maps covered foreign capital income and repeats losses as positive amounts according to the VZ 2025 form instructions:
@@ -47,14 +45,7 @@ Securities positions are tracked per instrument in chronological FIFO lot queues
 - **Option assignments and exercises**: Physical settlements follow German tax law (BMF letter of 18 January 2016):
   - Short (`Stillhalter`) assignments keep option premiums as separate income under § 20 Abs. 1 Nr. 11 EStG and book delivered shares at strike price. Short options spanning year-end split opening and closing legs into their respective cash-flow years, and open short options at period end remain taxable in the inflow year.
   - Long option exercises integrate the option premium into the resulting stock cost basis (long call, Rz. 22) or disposal proceeds (long put, Rz. 29).
-- **Bundled asset registry (`tastyworksTaxes/asset_registry.csv`)**: Each row specifies `symbol`, `classification`, `tax_category`, `teilfreistellung_pct`, `verified`, `effective_from`, `effective_to`, and `evidence`. Supported classifications and partial exemptions (`Teilfreistellung`) are:
-  - `INDIVIDUAL_STOCK` (`KAP`, 0%)
-  - `EQUITY_ETF` (`KAP-INV`, 30%)
-  - `MIXED_FUND_ETF` (`KAP-INV`, 15%)
-  - `REAL_ESTATE_ETF` (`KAP-INV`, 60%)
-  - `FOREIGN_REAL_ESTATE_ETF` (`KAP-INV`, 80%)
-  - `BOND_ETF`, `OTHER_FUND` (`KAP-INV`, 0%)
-  - `CRYPTO` (`SO`, 0% — flagged as unsupported tax category)
+- **Bundled asset registry (`tastyworksTaxes/asset_registry.csv`)**: Rows specify `symbol`, `classification`, `tax_category`, `teilfreistellung_pct`, `verified`, `effective_from`, `effective_to`, and `evidence`. Classifications: `INDIVIDUAL_STOCK` (`KAP`, 0%), `EQUITY_ETF` (`KAP-INV`, 30%), `MIXED_FUND_ETF` (`KAP-INV`, 15%), `REAL_ESTATE_ETF` (`KAP-INV`, 60%), `FOREIGN_REAL_ESTATE_ETF` (`KAP-INV`, 80%), `BOND_ETF`/`OTHER_FUND` (`KAP-INV`, 0%), and `CRYPTO` (`SO`, 0%, unsupported).
 - **Registry validation and fallbacks**: The loader rejects malformed rows, unknown classifications, inconsistent `(tax_category, teilfreistellung_pct)` pairs, missing evidence, and overlapping effective date ranges. Any unknown symbol or `verified=false` row is treated as `INDIVIDUAL_STOCK` (0% exemption) and marks affected annual output `NOT FILING-READY`. Verify share classes by ISIN against binding investment terms before editing the registry; do not infer fund status from a ticker or product name.
 
 ## Corporate actions
@@ -70,7 +61,7 @@ Configured reverse and forward split ratios live in `tastyworksTaxes/corporate_a
 
 The official VZ 2025 `Anlage KAP-INV` instructions require gross amounts before `Teilfreistellung` and separate disposal lines per fund type. Because `tastyworksTaxes` lacks external year-start/year-end redemption prices and per-fund form lines, the batch pipeline never computes `Vorabpauschale` and marks every detected fund year `*** FUND YEAR - KAP-INV NOT FILING-READY ***` with a note that `Vorabpauschale` and per-fund `KAP-INV` lines are manual.
 
-For standalone calculations under §§ 18–19 InvStG (and BMF guidance of 25 July 2023), `tastyworksTaxes.vorabpauschale` exposes `calculate_vorabpauschale` (with `BASISZINS` values for 2018–2026) and `vorabpauschale_deemed_received_year`. The caller must supply all EUR inputs: opening redemption/exchange/market price, distributions, value increase, `Basiszins`, partial-exemption percentage (`0`, `15`, `30`, `60`, or `80`), and full calendar months before acquisition (`months_before_acquisition`, 0–11).
+For standalone calculations under §§ 18–19 InvStG (and BMF guidance of 25 July 2023), `tastyworksTaxes.vorabpauschale` exposes `calculate_vorabpauschale` (with `BASISZINS` values for 2018–2026) and `vorabpauschale_deemed_received_year`. `calculate_vorabpauschale` takes `start_of_year_value_eur`, `basiszins`, `teilfreistellung_pct` (`0`, `15`, `30`, `60`, or `80`), `distributions_eur`, `value_increase_eur`, and optional `months_before_acquisition` (default `0`, 0–11).
 
 ## Internal reconciliation invariants
 
@@ -84,6 +75,4 @@ Every pipeline run finishes with an automated reconciliation check that fails cl
 
 - Closed short-stock trades that can require a 30% substitute assessment base under § 43a Abs. 2 S. 7 EStG are detected and flagged (`NOT FILING-READY`), not calculated.
 - Fee treatment must be checked against the applicable form instructions and broker statement.
-- The bundled `asset_registry.csv` currently contains no verified domestic or foreign real-estate fund entries; missing or unverified classifications require manual review.
-- Unsupported or ambiguous corporate actions fail rather than being estimated.
-- `Vorabpauschale` and per-fund `Anlage KAP-INV` schedules remain outside the batch report.
+- The bundled `asset_registry.csv` currently contains no verified real-estate fund entries.

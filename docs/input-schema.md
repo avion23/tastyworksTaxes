@@ -2,9 +2,7 @@
 
 ## Exporting from TastyTrade
 
-Export **Transactions** history from the TastyTrade activity page (not Orders or Activity summaries). If broker row limits require splitting your account history across multiple exports, pass all CSV files directly to `tastyworks-taxes` instead of merging them by hand.
-
-Input CSV files must be UTF-8 encoded (UTF-8 BOM is accepted) and non-empty.
+Export **Transactions** history from TastyTrade (not Orders or Activity summaries). Files must be UTF-8 encoded (UTF-8 BOM is accepted) and non-empty.
 
 ## Supported CSV schemas
 
@@ -33,12 +31,12 @@ For programmatic workflows, a normalized 14-column internal CSV schema is accept
 
 Optional columns and defaults:
 
-| Column | Default when absent or blank |
+| Column | Default behavior |
 | --- | --- |
-| `Underlying Symbol` | Falls back to `Symbol` |
-| `Multiplier` | `100` |
-| `Order #` | `""` (empty string) |
-| `Currency` | `USD` (must be `USD` if provided) |
+| `Underlying Symbol` | Falls back to `Symbol` when absent or blank |
+| `Multiplier` | `100` when absent or blank |
+| `Order #` | `""` when absent |
+| `Currency` | `USD` when column is absent; if present, blank or non-`USD` cells raise `ValueError` |
 
 Validation rules for the internal schema:
 
@@ -52,21 +50,11 @@ Validation rules for the internal schema:
 TastyTrade exports partial fills of a single order as byte-identical rows sharing the same `Order #`. Those rows represent distinct fills: dropping them breaks position balances (`Position close exceeds available position`).
 
 - **`--duplicates keep` (default)**: Keeps all byte-identical rows within each single input file and logs a warning with the count loaded (plus an extra warning if any intra-file identical rows are non-`Trade` rows).
-- **`--duplicates fail`**: Rejects any single input file containing byte-identical rows and lists the CSV line numbers for manual review. Use this flag if a single file was assembled manually from overlapping exports:
-
-```bash
-tastyworks-taxes --duplicates fail transactions.csv
-```
+- **`--duplicates fail`**: Rejects any single file containing byte-identical rows and lists the CSV line numbers (`tastyworks-taxes --duplicates fail transactions.csv`).
 
 ## Multi-file exports and cross-file deduplication
 
-Pass multiple export files directly to the CLI:
-
-```bash
-tastyworks-taxes 2023.csv 2024.csv 2025.csv
-```
-
-Multi-file loading follows three rules:
+Pass split exports directly (`tastyworks-taxes 2023.csv 2024.csv 2025.csv`):
 
 1. **Per-file normalization**: Each CSV is loaded and normalized individually first, preserving intra-file partial fills.
 2. **Cross-file multiset deduplication**: Overlaps across files are removed by multiset multiplicity (keeping up to the maximum count observed in any prior file, adding only extra occurrences beyond that count). The composite identity key uses 18 normalized fields: absolute UTC timestamp, `Order #`, `Currency`, `Transaction Code`, `Transaction Subcode`, `Symbol`, `Underlying Symbol`, `Multiplier`, `Buy/Sell`, `Open/Close`, `Quantity`, `Expiration Date`, `Strike`, `Call/Put`, `Price`, `Fees`, `Amount`, and `Description`. This removes overlapping export rows even when files mix 20- and 21-column headers or different timezone offsets, while preserving legitimate split fills within a single file.
