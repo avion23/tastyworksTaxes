@@ -3,7 +3,7 @@ from decimal import Decimal
 import logging
 import re
 
-from tastyworksTaxes.constants import Fields, TransactionSubcode
+from tastyworksTaxes.constants import Fields, TransactionCode, TransactionSubcode
 from tastyworksTaxes.currency_gains import CurrencyResults, realized_currency_results
 from tastyworksTaxes.money import Money, ZERO, convert_usd_to_eur, to_decimal
 from tastyworksTaxes.position import PositionType
@@ -220,6 +220,14 @@ def prepare_dividend_withholding(chronological_history) -> tuple[dict, dict[str,
     return withholding_remaining, issuer_symbols
 
 
+_NON_CASH_RECEIVE_DELIVER_SUBCODES = frozenset({
+    TransactionSubcode.REVERSE_SPLIT.value,
+    TransactionSubcode.SYMBOL_CHANGE.value,
+    TransactionSubcode.STOCK_MERGER.value,
+    TransactionSubcode.SPECIAL_DIVIDEND.value,
+})
+
+
 def build_usd_cash_flows(
     chronological_history,
 ) -> tuple[date | None, list[tuple[date, Decimal, Decimal]]]:
@@ -234,17 +242,57 @@ def build_usd_cash_flows(
         interest_rows, Fields.DATE_TIME.value
     ].min().date()
     fees = chronological_history["Fees"].fillna(ZERO)
-    flows: list[tuple[date, Decimal, Decimal]] = []
-    for moment, amount, fee in zip(
+    has_tx_code = Fields.TRANSACTION_CODE.value in chronological_history.columns
+    tx_codes = (
+        chronological_history[Fields.TRANSACTION_CODE.value]
+        if has_tx_code
+        else [""] * len(chronological_history)
+    )
+    has_order_col = "Order #" in chronological_history.columns
+    order_ids = (
+        chronological_history["Order #"]
+        if has_order_col
+        else [None] * len(chronological_history)
+    )
+
+    entries: list[list] = []
+    order_buckets: dict[tuple[date, str], int] = {}
+    for moment, tx_code, tx_subcode, amount, fee, order_id in zip(
         chronological_history[Fields.DATE_TIME.value],
+        tx_codes,
+        subcode,
         chronological_history[Fields.AMOUNT.value],
         fees,
+        order_ids,
     ):
+        if (
+            tx_code == TransactionCode.RECEIVE_DELIVER.value
+            and tx_subcode in _NON_CASH_RECEIVE_DELIVER_SUBCODES
+        ):
+            continue
         delta = to_decimal(amount) - to_decimal(fee)
-        if delta != 0:
-            flows.append(
-                (moment.date(), delta, convert_usd_to_eur(Decimal("1"), moment.date()))
-            )
+        if delta == 0:
+            continue
+        flow_date = moment.date()
+        order_key_str = "" if order_id is None else str(order_id).strip()
+        if order_key_str.lower() == "nan":
+            order_key_str = ""
+        if tx_code == TransactionCode.TRADE.value and order_key_str:
+            bucket_key = (flow_date, order_key_str)
+            idx = order_buckets.get(bucket_key)
+            if idx is None:
+                order_buckets[bucket_key] = len(entries)
+                entries.append([flow_date, delta])
+            else:
+                entries[idx][1] += delta
+        else:
+            entries.append([flow_date, delta])
+
+    flows = [
+        (flow_date, delta, convert_usd_to_eur(Decimal("1"), flow_date))
+        for flow_date, delta in entries
+        if delta != 0
+    ]
     return interest_start, flows
 
 
