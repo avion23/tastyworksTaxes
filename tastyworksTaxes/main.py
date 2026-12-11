@@ -5,6 +5,7 @@ from dataclasses import asdict, fields
 
 import pandas as pd
 
+from tastyworksTaxes.currency_gains import CurrencyRealization
 from tastyworksTaxes.engine.reconciliation import ReconciliationReport
 from tastyworksTaxes.fifo_processor import TradeResult
 from tastyworksTaxes.printer import Printer
@@ -26,6 +27,12 @@ def init_argparse() -> argparse.ArgumentParser:
         "-w",
         "--write-closed-trades",
         help="optional output path for the closed trades csv",
+        type=pathlib.Path,
+        required=False,
+    )
+    parser.add_argument(
+        "--write-fx-realizations",
+        help="optional output path for realized USD FX lots csv (filtered by --year when set)",
         type=pathlib.Path,
         required=False,
     )
@@ -76,15 +83,18 @@ def main() -> None:
         if not input_path.is_file():
             parser.error(f"input file does not exist or is not a file: {input_path}")
 
-    if args.write_closed_trades:
-        output = args.write_closed_trades
-        input_resolved = {p.resolve() for p in args.input}
-        if output.resolve() in input_resolved:
-            parser.error("closed-trades output must not overwrite the input CSV")
-        if not output.parent.is_dir():
-            parser.error(
-                f"output directory does not exist or is not a directory: {output.parent}"
-            )
+    for out_path, label in (
+        (args.write_closed_trades, "closed-trades"),
+        (args.write_fx_realizations, "FX-realizations"),
+    ):
+        if out_path:
+            input_resolved = {p.resolve() for p in args.input}
+            if out_path.resolve() in input_resolved:
+                parser.error(f"{label} output must not overwrite the input CSV")
+            if not out_path.parent.is_dir():
+                parser.error(
+                    f"output directory does not exist or is not a directory: {out_path.parent}"
+                )
 
     tasty_input = args.input[0] if len(args.input) == 1 else args.input
     t = Tasty(path=tasty_input, duplicates=args.duplicates)
@@ -168,6 +178,19 @@ def main() -> None:
         columns = [field.name for field in fields(TradeResult)]
         pd.DataFrame(trades_data, columns=columns).to_csv(
             args.write_closed_trades, index=False
+        )
+    if args.write_fx_realizations:
+        currency_results = getattr(t, "_last_currency_results", None)
+        realizations = currency_results.realizations if currency_results else ()
+        if args.year:
+            selected_years = set(years_to_print)
+            realizations = tuple(
+                item for item in realizations if item.disposal_date.year in selected_years
+            )
+        fx_data = [asdict(item) for item in realizations]
+        fx_columns = [field.name for field in fields(CurrencyRealization)]
+        pd.DataFrame(fx_data, columns=fx_columns).to_csv(
+            args.write_fx_realizations, index=False
         )
     logging.info("Done")
 
